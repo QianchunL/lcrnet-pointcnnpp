@@ -1,2 +1,5 @@
 *.docx
 .DS_Store
+weights.zip
+*.tar
+*.pth.tar
