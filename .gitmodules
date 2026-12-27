@@ -1,0 +1,6 @@
+[submodule "LCR-Net"]
+	path = LCR-Net
+	url = https://github.com/nubot-nudt/LCR-Net.git
+[submodule "pointelligence"]
+	path = pointelligence
+	url = https://github.com/robbyant-research/pointelligence.git
