@@ -59,7 +59,7 @@ python demo/demo.py
 
 ## 4. mini KITTI 数据
 
-原始 KITTI odometry 见 [官方数据页](https://www.cvlibs.net/datasets/kitti/eval_odometry.php)。当前 mini 选完整 05 序列训练、完整 02 序列验证；先保留这两条序列的全部 `.bin`，后续在配对清单中缩小样本，不要任意删除帧。标准解压结构为 `dataset/sequences/{02,05}/velodyne/*.bin`、`dataset/sequences/{02,05}/calib.txt`、`dataset/poses/{02,05}.txt`。只传 `data_odometry_velodyne.zip` 不含后两类文件。
+原始 KITTI odometry 见 [官方数据页](https://www.cvlibs.net/datasets/kitti/eval_odometry.php)。当前 mini 选完整 05 序列训练、完整 02 序列验证；先保留这两条序列的全部 `.bin`，后续在配对清单中缩小样本，不要任意删除帧。你在 Mac 上整理的 `mini_dataset/` 结构已经正确：根目录下并列 `poses/` 与 `sequences/`，`sequences/02`、`sequences/05` 各有 `calib.txt`、`times.txt` 和 `velodyne/`。上传后直接把 `mini_dataset` 作为数据根目录，不需要再套一层 `dataset/`，也不需要给 `sequences` 改名。只传 `data_odometry_velodyne.zip` 不含位姿和标定。
 
 假设上传后的标准数据根目录是 `KITTI_ROOT`，LCR-Net 当前源码还要求下面这些额外路径；`KITTI_ROOT` 必须改为服务器上的实际数据目录。
 
@@ -79,7 +79,7 @@ KITTI_ROOT/
 在服务器解压后，从 LCR-Net 根目录运行下列命令，为源码建立兼容路径。若数据根目录已有同名文件，先检查内容，不要覆盖：
 
 ```bash
-export KITTI_ROOT=/你的实际数据路径/dataset
+export KITTI_ROOT=/workspace/mini_dataset  # 若实际上传路径不同，在此改为真实路径
 for seq in 02 05; do
   mkdir -p "$KITTI_ROOT/calib/sequences/$seq" "$KITTI_ROOT/semantic-kitti-labels/dataset/sequences/$seq"
   ln -s ../../../sequences/$seq/calib.txt "$KITTI_ROOT/calib/sequences/$seq/calib.txt"
@@ -91,10 +91,26 @@ done
 
 若进一步只保留部分帧，必须同时过滤训练配对、验证配对和检索正负例，确保每个引用的帧号都有点云。首轮先用完整 05、02 序列更省数据适配工作。原版和 PointCNN++ 版沿用相同 mini 清单；不要使用验证序列调整训练样本。
 
+先核查上传结果：
+
+```bash
+for seq in 02 05; do
+  test -s "$KITTI_ROOT/poses/$seq.txt" || echo "missing pose: $seq"
+  test -s "$KITTI_ROOT/sequences/$seq/calib.txt" || echo "missing calib: $seq"
+  test -s "$KITTI_ROOT/sequences/$seq/velodyne/000000.bin" || echo "missing first scan: $seq"
+  printf '%s: ' "$seq"
+  find "$KITTI_ROOT/sequences/$seq/velodyne" -maxdepth 1 -name '*.bin' | wc -l
+  wc -l < "$KITTI_ROOT/poses/$seq.txt"
+done
+df -h "$KITTI_ROOT"
+```
+
+每条序列的 `.bin` 数与位姿行数应对应；若只上传了部分帧，则按配对清单核对每个所需帧号。上面 `find` 的数字与 `wc -l` 输出顺序分别是点云帧数、位姿数。
+
 在 `experiments/lcrnet/config_model.py` 设置实际路径：
 
 ```python
-_C.data.dataset_root = '/data/kitti'
+_C.data.dataset_root = '/workspace/mini_dataset'  # 按实际路径修改
 _C.output_root = '/data/lcrnet-output/stage1-baseline'
 ```
 
