@@ -32,7 +32,7 @@ nvcc --version
 已选的 `python310_torch260_cu124` 镜像应显示 Python 3.10、PyTorch 2.6.0 + cu124、RTX 4090，且能找到 `nvcc`。LCR-Net 上游主要在 PyTorch 2.4.1/CUDA 12.4/Python 3.8 下测试；当前组合需要通过编译和真实点云检查。LCR-Net 没有统一的 `requirements.txt`，先安装源码中直接用到的依赖：
 
 ```bash
-python -m pip install numpy scipy open3d easydict einops faiss-cpu scikit-learn matplotlib tqdm tensorboard ipython
+python -m pip install numpy scipy open3d easydict einops faiss-cpu scikit-learn matplotlib tqdm tensorboard ipython ipdb
 MAX_JOBS=4 python setup.py build develop
 python -c "import torch; import utils.ext; print('LCR-Net extension OK')"
 ```
