@@ -6,7 +6,8 @@
 
 ## 1. 开机前准备
 
-- GitHub 总仓库已推送；服务器有能写入的持久化存储，用于 KITTI、模型权重、缓存与训练输出。不要把这些文件放在 50GB 系统盘。
+- GitHub 总仓库已推送。数据、下采样结果、模型权重和训练输出应放在已确认会保留的数据盘；不要仅凭 `/workspace` 路径判断它是独立数据盘。
+- 上传前在 Mac 检查压缩包和解压目录大小；在服务器运行 `df -h /workspace` 与 `findmnt -T /workspace`。你先前看到的是约 50GB 的 overlay 根盘，上传压缩包、解压和生成下采样结果会同时占空间。空间不足时先扩容或挂载数据盘。
 - 本地的 `weights.zip` 已核对：约 225MB，包含 `best-model-lc.tar`、`best-model-ld.tar`、`best-model-mixed.tar`、`best-model-reg.tar`。阶段一先使用 `best-model-mixed.tar`。
 - 取得 KITTI odometry 原始点云、相应位姿与标定。mini 训练建议选序列 05，验证选序列 02；若只下载部分帧，pair 标注也必须过滤到这些帧。
 - 记下云平台提供的 SSH 登录命令和持久化存储的实际挂载路径。下文 `/data` 仅为示例。
@@ -58,23 +59,37 @@ python demo/demo.py
 
 ## 4. mini KITTI 数据
 
-原始 KITTI odometry 见 [官方数据页](https://www.cvlibs.net/datasets/kitti/eval_odometry.php)。当前源码读取的路径如下；`KITTI_ROOT` 必须改为实际持久化存储路径。
+原始 KITTI odometry 见 [官方数据页](https://www.cvlibs.net/datasets/kitti/eval_odometry.php)。当前 mini 选完整 05 序列训练、完整 02 序列验证；先保留这两条序列的全部 `.bin`，后续在配对清单中缩小样本，不要任意删除帧。标准解压结构为 `dataset/sequences/{02,05}/velodyne/*.bin`、`dataset/sequences/{02,05}/calib.txt`、`dataset/poses/{02,05}.txt`。只传 `data_odometry_velodyne.zip` 不含后两类文件。
+
+假设上传后的标准数据根目录是 `KITTI_ROOT`，LCR-Net 当前源码还要求下面这些额外路径；`KITTI_ROOT` 必须改为服务器上的实际数据目录。
 
 ```text
 KITTI_ROOT/
-├── sequences/05/velodyne/000000.bin
-├── sequences/02/velodyne/000000.bin
-├── calib/sequences/{05,02}/calib.txt
-├── semantic-kitti-labels/dataset/sequences/{05,02}/poses.txt
+├── sequences/{05,02}/velodyne/000000.bin
+├── sequences/{05,02}/calib.txt
+├── poses/{05,02}.txt
+├── calib/sequences/{05,02}/calib.txt                    # 给当前源码的兼容路径
+├── semantic-kitti-labels/dataset/sequences/{05,02}/poses.txt  # 给当前源码的兼容路径
 ├── downsampled_xyzi/{05,02}/000000.npy
 ├── mixed/05.npz
 ├── mixed/02
 └── overlap/overlap-based_gt_pairs/5_*.npz
 ```
 
-仓库 `LCR-Net/assets/data/kitti/` 提供部分配准与检索标注。将 `registration/mixed/*.npz` 和 `registration/icp10/02` 复制到数据存储；将 `loop_detection/overlap/overlap-based_gt_pairs.zip` 解压到 `KITTI_ROOT/overlap/`。`mixed/05.npz` 是训练清单；验证加载器要求 `mixed/02` 为**文本 pair 清单**，可从 `icp10/02` 选取存在的 pair 制作，不能把 `.npz` 改名成文本。
+在服务器解压后，从 LCR-Net 根目录运行下列命令，为源码建立兼容路径。若数据根目录已有同名文件，先检查内容，不要覆盖：
 
-若只下载部分帧，还要过滤 `mixed/05.npz` 与检索正负例，使其中每个帧号都能找到点云；否则建议先下载完整 05 和 02 两条序列，以减少首轮数据脚本修改。数据目录 `calib` 与 `semantic-kitti-labels` 是源码实际路径，不要只准备 `.bin`。
+```bash
+export KITTI_ROOT=/你的实际数据路径/dataset
+for seq in 02 05; do
+  mkdir -p "$KITTI_ROOT/calib/sequences/$seq" "$KITTI_ROOT/semantic-kitti-labels/dataset/sequences/$seq"
+  ln -s ../../../sequences/$seq/calib.txt "$KITTI_ROOT/calib/sequences/$seq/calib.txt"
+  ln -s ../../../../poses/$seq.txt "$KITTI_ROOT/semantic-kitti-labels/dataset/sequences/$seq/poses.txt"
+done
+```
+
+仓库 `LCR-Net/assets/data/kitti/` 提供部分配准与检索标注。将 `registration/mixed/05.npz` 放到 `KITTI_ROOT/mixed/05.npz`；将 `registration/icp10/02` 放到 `KITTI_ROOT/mixed/02`，它是**文本 pair 清单**，不能把 `.npz` 改名成文本。检索阶段还需把 `loop_detection/overlap/overlap-based_gt_pairs.zip` 解压到 `KITTI_ROOT/overlap/`。
+
+若进一步只保留部分帧，必须同时过滤训练配对、验证配对和检索正负例，确保每个引用的帧号都有点云。首轮先用完整 05、02 序列更省数据适配工作。原版和 PointCNN++ 版沿用相同 mini 清单；不要使用验证序列调整训练样本。
 
 在 `experiments/lcrnet/config_model.py` 设置实际路径：
 
@@ -98,7 +113,8 @@ python data/Kitti/downsample_pcd.py
 1. `experiments/registration/trainval_mixed.py` 将 `cfg.train.lc_text_root = 'mixed'` 改为 `'/mixed'`，因为数据集用字符串拼接 `dataset_root + lc_text_root`。
 2. 同文件的 `val_step` 把 `self.loss_func(output_dict)` 改为 `self.loss_func(output_dict, data_dict)`。
 3. `experiments/lcrnet/datasets/loop_closure/kitti/dataset.py` 的 mini 训练序列先设为 `[5]`，验证仍为 `[2]`。正式全量对照时另行固定无泄漏划分。
-4. mini 试运行的 epoch 与验证频率在配置中暂时缩小；默认配准训练 150 epoch，且第 30 轮以后每 5 轮才验证。记录这些临时设置，不能把 mini 指标当成正式结果。
+4. `experiments/lcrnet/datasets/loop_closure/kitti/dataset.py` 的验证分支目前只读取前两个帧号，却在 `__getitem__` 访问 `metadata['transform']`。将 `mode == 'val'` 分支改为对每个验证序列调用已有的 `load_kitti_gt_pair_registration(txt_path, seq)`，以读取 `icp10/02` 中的 12 个变换数；否则首个验证样本会报 `KeyError: 'transform'`。
+5. mini 试运行的 epoch 与验证频率在配置中暂时缩小；默认配准训练 150 epoch，且第 30 轮以后每 5 轮才验证。记录这些临时设置，不能把 mini 指标当成正式结果。
 
 准备好 `mixed/05.npz` 与文本 `mixed/02` 后，从 LCR-Net 根目录运行：
 
@@ -119,7 +135,14 @@ python experiments/loop_detection/trainval_loop_detection.py --snapshot=/path/to
 
 不要直接用配准训练的 `--snapshot` 恢复第二阶段优化器和 epoch。检索正负样本必须来自同一训练序列池。mini 阶段可以检查 triplet loss 和少量候选排名；原检索评测器假定 KITTI 00 连续帧、排除最近 100 帧，短 mini 子集不适合据此报告论文 AUC。配准 mini 评测至少保存每对估计位姿、真值位姿、成功/失败及 RRE/RTE，说明 pair 数与阈值。
 
-## 6. 本阶段完成条件与下一步
+## 6. 可视化检查
+
+可视化是检查手段，不是数据准备或训练的前置条件。
+
+- **Open3D：**建议在有桌面环境的 Mac 上抽查 02、05 各一帧点云，后续再看配准前后点云。KITTI `.bin` 不是 Open3D 可直接读取的通用点云文件；先用 `numpy.fromfile(path, dtype=np.float32).reshape(-1, 4)` 读取，再将前三列交给 `open3d.geometry.PointCloud`。服务器无图形桌面时不要直接运行 `draw_geometries`。参考 [Open3D 可视化文档](https://www.open3d.org/docs/release/tutorial/visualization/visualization.html)。
+- **TensorBoard：**训练时查看训练/验证 loss。输出根目录按上文 `config_model.py` 中的 `_C.output_root` 设置；确认事件文件产生后运行 `tensorboard --logdir /实际输出根目录/registration/snapshots/events --host 127.0.0.1 --port 6006`，再通过平台端口映射或 SSH 转发访问。若目录中没有事件文件，先检查训练日志与写入逻辑。参考 [PyTorch TensorBoard 文档](https://docs.pytorch.org/tutorials/recipes/recipes/tensorboard_with_pytorch.html)。
+
+## 7. 本阶段完成条件与下一步
 
 - 官方 `best-model-mixed.tar` 的 demo 推理成功，能输出描述子距离和位姿。
 - 原版 mini 配准从头训练可更新参数、损失有限且有下降趋势；验证样本与训练样本独立。
