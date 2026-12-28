@@ -33,7 +33,7 @@ nvcc --version
 
 ```bash
 apt-get update
-apt-get install -y g++ ninja-build libegl1
+apt-get install -y g++ ninja-build libegl1 libusb-1.0-0
 python -m pip install numpy scipy open3d easydict einops faiss-cpu scikit-learn matplotlib tqdm tensorboard ipython ipdb
 # 若出现 TensorBoard gencode 6.33.6 / protobuf runtime 6.31.1 版本错误：
 python -m pip install --upgrade 'protobuf==6.33.6'
