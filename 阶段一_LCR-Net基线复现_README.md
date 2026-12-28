@@ -34,7 +34,7 @@ nvcc --version
 ```bash
 python -m pip install numpy scipy open3d easydict einops faiss-cpu scikit-learn matplotlib tqdm tensorboard ipython
 MAX_JOBS=4 python setup.py build develop
-python -c "import utils.ext; print('LCR-Net extension OK')"
+python -c "import torch; import utils.ext; print('LCR-Net extension OK')"
 ```
 
 编译失败时保存完整日志，先核对 `nvcc`、驱动、PyTorch CUDA 版本和 C++ 编译器。保存 `python -m pip freeze`、`nvidia-smi`、代码提交哈希，供后续复现。
