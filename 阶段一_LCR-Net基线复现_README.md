@@ -50,11 +50,16 @@ unzip -j /path/to/persistent-storage/weights.zip best-model-mixed.tar -d weights
 ls -lh weights/best-model-mixed.tar
 ```
 
-官方 demo 自带几帧 `.npy`，不用先下载 KITTI。当前 `experiments/lcrnet/datasets/loop_closure/kitti/dataset_demo.py` 的 `__getitem__` 在未指定 `gt_text_root` 时使用了未赋值的局部变量 `dataset_root`。运行前在该函数的 `else:` 分支加入 `dataset_root = self.dataset_root`，再执行：
+官方 demo 自带几帧 `.npy`，不用先下载 KITTI。上游 `dataset_demo.py` 的 `__getitem__` 在未指定 `gt_text_root` 时使用了未赋值的局部变量 `dataset_root`。总仓库已提供可重复运行的修正脚本；从总仓库根目录执行，随后运行 demo：
 
 ```bash
+cd /workspace/lcrnet-pointcnnpp
+python scripts/fix_lcrnet_demo.py
+cd LCR-Net
 python demo/demo.py
 ```
+
+脚本只替换这一处已核对的代码；若上游文件与预期不同，它会报错并停止，不会猜测性修改。运行后 LCR-Net 子模块会显示本地改动，这是预期现象。
 
 检查是否打印 L2 描述子距离与 4×4 位姿矩阵，输出无 NaN/Inf。这里验证的是安装和官方模型推理，**不代表自己完成训练**。这处本地修正应提交到你的 LCR-Net fork 后再更新总仓库的子模块指针；在 fork 建立前，先保留修改记录。
 
