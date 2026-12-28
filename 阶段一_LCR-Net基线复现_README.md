@@ -32,6 +32,8 @@ nvcc --version
 已选的 `python310_torch260_cu124` 镜像应显示 Python 3.10、PyTorch 2.6.0 + cu124、RTX 4090，且能找到 `nvcc`。LCR-Net 上游主要在 PyTorch 2.4.1/CUDA 12.4/Python 3.8 下测试；当前组合需要通过编译和真实点云检查。LCR-Net 没有统一的 `requirements.txt`，先安装源码中直接用到的依赖：
 
 ```bash
+apt-get update
+apt-get install -y g++ ninja-build libegl1
 python -m pip install numpy scipy open3d easydict einops faiss-cpu scikit-learn matplotlib tqdm tensorboard ipython ipdb
 # 若出现 TensorBoard gencode 6.33.6 / protobuf runtime 6.31.1 版本错误：
 python -m pip install --upgrade 'protobuf==6.33.6'
