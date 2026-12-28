@@ -6,8 +6,9 @@
 
 ## 1. 开机前准备
 
-- GitHub 总仓库已推送。数据、下采样结果、模型权重和训练输出应放在已确认会保留的数据盘；不要仅凭 `/workspace` 路径判断它是独立数据盘。
-- 上传前在 Mac 检查压缩包和解压目录大小；在服务器运行 `df -h /workspace` 与 `findmnt -T /workspace`。你先前看到的是约 50GB 的 overlay 根盘，上传压缩包、解压和生成下采样结果会同时占空间。空间不足时先扩容或挂载数据盘。
+- GitHub 总仓库已推送。mini 数据解压后约 14GB，可以先使用约 50GB 的现有系统盘；`/workspace` 当前位于 overlay 根盘，不是独立数据盘。
+- 上传时压缩包与解压数据同时占空间；下采样、缓存和 checkpoint 还需要余量。在服务器运行 `df -h /workspace`、`findmnt -T /workspace`，并在解压后查看剩余空间。完整性核对成功后可移走服务器上的压缩包，保留 Mac 原件。空间不足时再扩容或挂载数据盘。
+- 同一实例正常关机后系统盘会保留；删除或重装实例会清除系统盘。重要的代码、清单和训练权重应另存，全量阶段再按数据规模决定云存储容量。
 - 本地的 `weights.zip` 已核对：约 225MB，包含 `best-model-lc.tar`、`best-model-ld.tar`、`best-model-mixed.tar`、`best-model-reg.tar`。阶段一先使用 `best-model-mixed.tar`。
 - 取得 KITTI odometry 原始点云、相应位姿与标定。mini 训练建议选序列 05，验证选序列 02；若只下载部分帧，pair 标注也必须过滤到这些帧。
 - 记下云平台提供的 SSH 登录命令和持久化存储的实际挂载路径。下文 `/data` 仅为示例。
