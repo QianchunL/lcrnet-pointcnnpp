@@ -33,6 +33,8 @@ nvcc --version
 
 ```bash
 python -m pip install numpy scipy open3d easydict einops faiss-cpu scikit-learn matplotlib tqdm tensorboard ipython ipdb
+# 若出现 TensorBoard gencode 6.33.6 / protobuf runtime 6.31.1 版本错误：
+python -m pip install --upgrade 'protobuf==6.33.6'
 MAX_JOBS=4 python setup.py build develop
 python -c "import torch; import utils.ext; print('LCR-Net extension OK')"
 ```
