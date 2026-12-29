@@ -204,6 +204,7 @@ REG_CKPT=/workspace/lcrnet-output/stage1-baseline/registration/best-val-RR.pth.t
 python scripts/lcrnet_retrieval_mini.py prepare
 python scripts/lcrnet_retrieval_mini.py preextract --checkpoint "$REG_CKPT" --limit 2
 python scripts/lcrnet_retrieval_mini.py preextract --checkpoint "$REG_CKPT"
+python -m pip install pytorch-metric-learning
 python scripts/lcrnet_retrieval_mini.py train --checkpoint "$REG_CKPT" --epochs 1 --smoke-batches 2
 ```
 
