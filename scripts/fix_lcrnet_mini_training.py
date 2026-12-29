@@ -104,3 +104,15 @@ patch(
         "        return ref_corr_indices, src_corr_indices, corr_scores",
     ),),
 )
+
+# Keep the original 150 epochs by default; allow a budgeted mini run from the shell.
+patch(
+    "experiments/registration/trainval_mixed.py",
+    (
+        ("import argparse\nimport time", "import argparse\nimport os\nimport time"),
+        ("    cfg = make_cfg()\n    cfg.coarse_matching.num_correspondences = 256",
+         "    cfg = make_cfg()\n    if os.environ.get('LCRNET_MAX_EPOCH'):\n"
+         "        cfg.optim.max_epoch = int(os.environ['LCRNET_MAX_EPOCH'])\n"
+         "    cfg.coarse_matching.num_correspondences = 256"),
+    ),
+)
