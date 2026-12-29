@@ -195,7 +195,7 @@ python scripts/summarize_lcrnet_mini.py
 
 检索使用本次配准 mini 训练选出的第 10 轮权重。上游预提取脚本导入了不存在的初始化类、写死权重路径；上游检索训练的验证步骤为空，而且直接用配准训练的 `--snapshot` 会错误地尝试恢复另一模型的优化器。总仓库的 `scripts/lcrnet_retrieval_mini.py` 提供独立入口，不修改子模块源码。它严格加载配准 checkpoint 的 `encoder.*` 参数，只训练 NetVLAD 头，输出文件放在所选配准权重 SHA-256 对应的特征目录。特征以 FP16 缓存在磁盘、训练时转为 FP32；这是 mini 阶段为适应 50GB 系统盘所做的存储折中，应在原版与 PointCNN++ 对照中保持一致。
 
-服务器当前尚无 `/workspace/mini_dataset/overlap/overlap-based_gt_pairs/`。先从子模块自带 zip 解出 02/05 标注并检查数量，再用少量帧检查预提取及磁盘占用，确认空间充足后完成两条序列的特征提取。命令从总仓库根目录运行：
+服务器当前尚无 `/workspace/mini_dataset/overlap/overlap-based_gt_pairs/`。先从子模块自带 zip 解出 02/05 标注并检查数量，再用少量帧检查预提取及磁盘占用，确认空间充足后完成两条序列的特征提取。当前 FP16 样例约 3MB/帧，7422 帧粗估约 22GB；脚本在剩余空间低于 4GiB 时会停止。正式全量训练需要另行规划数据、特征和 checkpoint 的存储。命令从总仓库根目录运行：
 
 ```bash
 cd /workspace/lcrnet-pointcnnpp
