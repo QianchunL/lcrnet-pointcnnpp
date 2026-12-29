@@ -11,6 +11,7 @@ import hashlib
 import json
 import random
 import re
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -134,6 +135,8 @@ def preextract(cfg, checkpoint, checkpoint_hash, workers, limit):
             idx = int(batch["idx"])
             output = out_root / str(seq) / f"{seq}_{idx}.npz"
             if not output.exists():
+                if shutil.disk_usage(data_root).free < 4 * 1024 ** 3:
+                    raise RuntimeError("Less than 4 GiB free; stop feature extraction and add storage")
                 output.parent.mkdir(parents=True, exist_ok=True)
                 result = model(to_cuda(batch))
                 feats = result["feats"].detach().cpu().numpy()
