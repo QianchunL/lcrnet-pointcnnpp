@@ -193,14 +193,29 @@ python scripts/summarize_lcrnet_mini.py
 
 ### 检索训练与 mini 评测
 
-原版完整模型还有第二阶段 NetVLAD 检索训练。当前 `preextract/pre_extract_feature.py` 导入了不存在的初始化类，并写死权重路径；检索训练 `val_step` 仍为 `pass`。先修通“使用**本次配准权重**预提取 → 只加载兼容模型参数 → 检索验证”，再运行：
+检索使用本次配准 mini 训练选出的第 10 轮权重。上游预提取脚本导入了不存在的初始化类、写死权重路径；上游检索训练的验证步骤为空，而且直接用配准训练的 `--snapshot` 会错误地尝试恢复另一模型的优化器。总仓库的 `scripts/lcrnet_retrieval_mini.py` 提供独立入口，不修改子模块源码。它严格加载配准 checkpoint 的 `encoder.*` 参数，只训练 NetVLAD 头，输出文件放在所选配准权重 SHA-256 对应的特征目录。
+
+服务器当前尚无 `/workspace/mini_dataset/overlap/overlap-based_gt_pairs/`。先从子模块自带 zip 解出 02/05 标注并检查数量，再用少量帧检查预提取，最后完成两条序列的特征提取。命令从总仓库根目录运行：
 
 ```bash
-python experiments/loop_detection/preextract/pre_extract_feature.py
-python experiments/loop_detection/trainval_loop_detection.py --snapshot=/path/to/selected-registration.pth.tar --train_mode=half
+cd /workspace/lcrnet-pointcnnpp
+git pull --ff-only
+REG_CKPT=/workspace/lcrnet-output/stage1-baseline/registration/best-val-RR.pth.tar
+python scripts/lcrnet_retrieval_mini.py prepare
+python scripts/lcrnet_retrieval_mini.py preextract --checkpoint "$REG_CKPT" --limit 2
+python scripts/lcrnet_retrieval_mini.py preextract --checkpoint "$REG_CKPT"
+python scripts/lcrnet_retrieval_mini.py train --checkpoint "$REG_CKPT" --epochs 1 --smoke-batches 2
 ```
 
-不要直接用配准训练的 `--snapshot` 恢复第二阶段优化器和 epoch。检索正负样本必须来自同一训练序列池。mini 阶段可以检查 triplet loss 和少量候选排名；原检索评测器假定 KITTI 00 连续帧、排除最近 100 帧，短 mini 子集不适合据此报告论文 AUC。配准 mini 评测至少保存每对估计位姿、真值位姿、成功/失败及 RRE/RTE，说明 pair 数与阈值。
+`preextract --limit 2` 会标记不完整；完整提取结束后 manifest 才标记 `complete: true`，训练才会启动。脚本遇到缺失标注、特征或权重参数不匹配会报错。查看短测 loss 有限、显存可接受后，按与后续 PointCNN++ mini 对照一致的预算运行检索探索训练，例如：
+
+```bash
+python scripts/lcrnet_retrieval_mini.py train --checkpoint "$REG_CKPT" --epochs 10
+```
+
+产物在 `/workspace/lcrnet-output/stage1-baseline/loop_detection/`：`metrics.csv`、`summary.json`、`best-val-sampled-rank1.pth.tar`；短测另放在 `loop_detection_smoke/`。验证从 02 的 overlap 标注对每个锚帧固定采样正负候选，报告 triplet loss 与采样候选 rank-1。这个指标只用于 mini 调试与选权重，不是完整序列 Recall@1 或论文 AUC。检索正负候选仅来自各自同一序列；05 用于训练，02 仅用于选权重。
+
+记录 `git rev-parse HEAD`、子模块提交、`python -m pip freeze`、`nvidia-smi`、运行命令和日志；保留配准与检索的 JSON、CSV、曲线及所选 checkpoint。配准 mini 评测若需逐对成功/失败与估计位姿，仍需另做导出，不能从当前汇总 CSV 还原。
 
 ## 6. 可视化检查
 
