@@ -161,6 +161,8 @@ python scripts/fix_lcrnet_mini_training.py
 2. 验证配对改用已有的 `load_kitti_gt_pair_registration` 读取 12 个变换数，避免缺少 `transform`。
 3. 验证损失调用传入 `data_dict`。
 4. 验证关闭随机点云增强与 DataLoader shuffle，使固定的 02 配对可重复评测。
+5. 修正验证匹配器：超过阈值的对应关系按分数截断到配置的 256 个，避免匹配头突然申请数十 GB 显存。
+6. mini 阶段从第 5 轮起每 5 轮验证，只保留验证轮次和最后一轮的 checkpoint，减少 50GB 系统盘占用。
 
 mini 试运行的 epoch 与验证频率仍需按实际训练时长设定；默认配准训练 150 epoch，且第 30 轮以后每 5 轮才验证。记录这些临时设置，不能把 mini 指标当成正式结果。
 
@@ -171,12 +173,21 @@ cd /workspace/lcrnet-pointcnnpp
 python scripts/run_lcrnet_mini_smoke.py
 ```
 
-确认 loss 有限、显存与耗时可接受后，再从 LCR-Net 根目录运行完整训练；原版默认是 150 epoch，启动前按计时估算预算：
+确认 loss 有限、显存与耗时可接受后，再从 LCR-Net 根目录运行正式 mini 训练。原版默认 150 epoch；20 批短测约 38.5 秒，按 808 批/轮粗算仅训练就约 26 分钟/轮，150 轮约 65 小时，尚未计入验证。先用相同预算为原版与改进版做 10 轮探索，不要直接启动 150 轮：
 
 ```bash
 cd /workspace/lcrnet-pointcnnpp/LCR-Net
-python experiments/registration/trainval_mixed.py
+LCRNET_MAX_EPOCH=10 python experiments/registration/trainval_mixed.py
 ```
+
+训练器自动将 `train/loss` 等训练指标、`val/loss`、`val/RR`、`val/RRE`、`val/RTE` 写入 TensorBoard；第 5、10 轮验证后保存对应 checkpoint。跑完从总仓库目录导出曲线、CSV 和最佳权重：
+
+```bash
+cd /workspace/lcrnet-pointcnnpp
+python scripts/summarize_lcrnet_mini.py
+```
+
+输出位于 `/workspace/lcrnet-output/stage1-baseline/registration/`：`loss_curves.png`、`validation_curves.png`、`train_metrics.csv`、`validation_metrics.csv`、`best_checkpoint.json`、`best-val-RR.pth.tar`。选择规则是 **02 验证 RR 最高**，平局依次取 RTE、RRE、loss 更低者；RR 使用当前配置的 RRE < 5° 且 RTE < 2m。保存实验使用的代码提交、补丁、配置、随机种子和日志。相同 02 配对与训练预算下比较原版和 PointCNN++，不要用训练 loss 选最佳权重。
 
 检查至少数次参数更新、有限的训练/验证损失、下降趋势、保存的 `epoch-*.pth.tar`，并记录真实点云前向/反向的峰值显存。当前训练器不会自动产生名为 `best-model-*.tar` 的文件；从验证结果手动选权重并记录 epoch。
 
