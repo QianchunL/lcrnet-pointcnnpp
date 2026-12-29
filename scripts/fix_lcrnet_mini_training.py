@@ -73,3 +73,9 @@ if updated != source:
     print(f"Fixed: {path}")
 else:
     print(f"Already fixed: {path}")
+
+# Validate from epoch 5 onward so mini checkpoints can be selected early.
+patch(
+    "utils/engine/epoch_based_trainer.py",
+    (("if self.epoch>30 and  self.epoch%5==0 :", "if self.epoch % 5 == 0:"),),
+)
