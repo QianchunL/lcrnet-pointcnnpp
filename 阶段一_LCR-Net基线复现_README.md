@@ -97,7 +97,18 @@ for seq in 02 05; do
 done
 ```
 
-仓库 `LCR-Net/assets/data/kitti/` 提供部分配准与检索标注。将 `registration/mixed/05.npz` 放到 `KITTI_ROOT/mixed/05.npz`；将 `registration/icp10/02` 放到 `KITTI_ROOT/mixed/02`，它是**文本 pair 清单**，不能把 `.npz` 改名成文本。检索阶段还需把 `loop_detection/overlap/overlap-based_gt_pairs.zip` 解压到 `KITTI_ROOT/overlap/`。
+仓库 `LCR-Net/assets/data/kitti/` 提供配准标注。从 **LCR-Net 根目录**运行第 2 步，把训练 `.npz` 和验证文本 pair 清单放到数据根目录：
+
+```bash
+cd /workspace/lcrnet-pointcnnpp/LCR-Net
+export KITTI_ROOT=/workspace/mini_dataset
+mkdir -p "$KITTI_ROOT/mixed"
+cp assets/data/kitti/registration/mixed/05.npz "$KITTI_ROOT/mixed/05.npz"
+cp assets/data/kitti/registration/icp10/02 "$KITTI_ROOT/mixed/02"
+ls -lh "$KITTI_ROOT/mixed/05.npz" "$KITTI_ROOT/mixed/02"
+```
+
+`mixed/02` 是**文本 pair 清单**，不能把 `.npz` 改名成文本。检索阶段还需把 `loop_detection/overlap/overlap-based_gt_pairs.zip` 解压到 `KITTI_ROOT/overlap/`。
 
 若进一步只保留部分帧，必须同时过滤训练配对、验证配对和检索正负例，确保每个引用的帧号都有点云。首轮先用完整 05、02 序列更省数据适配工作。原版和 PointCNN++ 版沿用相同 mini 清单；不要使用验证序列调整训练样本。
 
@@ -117,12 +128,14 @@ df -h "$KITTI_ROOT"
 
 每条序列的 `.bin` 数与位姿行数应对应；若只上传了部分帧，则按配对清单核对每个所需帧号。上面 `find` 的数字与 `wc -l` 输出顺序分别是点云帧数、位姿数。
 
-在 `experiments/lcrnet/config_model.py` 设置实际路径：
+第 3 步从**总仓库根目录**运行路径配置脚本。它会设置 `config_model.py` 的数据与输出路径，并同步修正 `config_reg.py` 的初始化输出路径；无需在服务器手动编辑源码：
 
-```python
-_C.data.dataset_root = '/workspace/mini_dataset'  # 按实际路径修改
-_C.output_root = '/data/lcrnet-output/stage1-baseline'
+```bash
+cd /workspace/lcrnet-pointcnnpp
+python scripts/configure_lcrnet_mini.py
 ```
+
+默认数据根目录为 `/workspace/mini_dataset`，输出根目录为 `/workspace/lcrnet-output/stage1-baseline`。若以后改用独立数据盘，可用 `--data-root`、`--output-root` 指定新路径。脚本会先检查 02、05 的基础文件；重复执行相同命令是安全的。
 
 然后执行真实存在的下采样脚本：
 
