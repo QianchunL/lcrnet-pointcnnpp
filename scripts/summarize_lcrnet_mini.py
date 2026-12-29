@@ -77,20 +77,14 @@ summary = {
     json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
 )
 
-fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+fig, ax = plt.subplots(figsize=(9, 4))
 for metric in ("train/loss", "train/c_loss", "train/g_loss"):
     if metric in tags:
         scalar = acc.Scalars(metric)
-        axes[0].plot([e.step for e in scalar], [e.value for e in scalar], label=metric)
-for metric in ("loss",):
-    vals = [(epoch, row[metric]) for epoch, row in sorted(by_epoch.items()) if metric in row]
-    if vals:
-        axes[1].plot([v[0] for v in vals], [v[1] for v in vals], marker="o", label=f"val/{metric}")
-axes[0].set(xlabel="Training step", ylabel="Loss", title="Training loss")
-axes[1].set(xlabel="Epoch", ylabel="Loss", title="Validation loss")
-for ax in axes:
-    ax.grid(True, alpha=0.25)
-    ax.legend()
+        ax.plot([e.step for e in scalar], [e.value for e in scalar], label=metric)
+ax.set(xlabel="Training step", ylabel="Loss", title="Training loss")
+ax.grid(True, alpha=0.25)
+ax.legend()
 fig.tight_layout()
 fig.savefig(run_dir / "loss_curves.png", dpi=150)
 plt.close(fig)
