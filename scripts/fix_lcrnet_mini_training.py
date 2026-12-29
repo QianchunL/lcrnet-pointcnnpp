@@ -28,7 +28,6 @@ patch(
     "experiments/registration/trainval_mixed.py",
     (
         ("cfg.train.lc_text_root = 'mixed'", "cfg.train.lc_text_root = '/mixed'"),
-        ("loss_dict = self.loss_func(output_dict)", "loss_dict = self.loss_func(output_dict, data_dict)"),
     ),
 )
 
@@ -117,14 +116,30 @@ patch(
 )
 
 # Validation uses evaluator metrics only: eval-mode forward omits the training-only mask.
-patch(
-    "experiments/registration/trainval_mixed.py",
-    ((
-        "        loss_dict = self.loss_func(output_dict, data_dict)\n"
-        "        result_dict = self.evaluator(output_dict, data_dict)\n"
-        "        loss_dict.update(result_dict)\n"
-        "        return output_dict, loss_dict",
-        "        result_dict = self.evaluator(output_dict, data_dict)\n"
-        "        return output_dict, result_dict",
-    ),),
+path = root / "experiments/registration/trainval_mixed.py"
+source = path.read_text(encoding="utf-8")
+new_val = (
+    "        result_dict = self.evaluator(output_dict, data_dict)\n"
+    "        return output_dict, result_dict"
 )
+if new_val in source:
+    print(f"Already fixed: {path}")
+else:
+    for old_loss in (
+        "        loss_dict = self.loss_func(output_dict, data_dict)\n",
+        "        loss_dict = self.loss_func(output_dict)\n",
+    ):
+        old_val = (
+            old_loss
+            + "        result_dict = self.evaluator(output_dict, data_dict)\n"
+            + "        loss_dict.update(result_dict)\n"
+            + "        return output_dict, loss_dict"
+        )
+        if old_val in source:
+            patched = source.replace(old_val, new_val, 1)
+            ast.parse(patched, filename=str(path))
+            path.write_text(patched, encoding="utf-8")
+            print(f"Fixed: {path}")
+            break
+    else:
+        raise SystemExit(f"Expected validation code not found: {path}")
