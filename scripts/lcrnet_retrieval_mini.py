@@ -30,10 +30,6 @@ from experiments.lcrnet.data import (
     train_loop_detection_collate_fn_stack_mode_halfonline,
 )
 from experiments.lcrnet.adan import Adan
-from experiments.lcrnet.model_family.LCRNet_GlobalDescrition import (
-    TripletLoss,
-    create_model as create_retrieval_model,
-)
 from experiments.loop_detection.preextract.LCRNet_backbone import create_model as create_backbone
 from utils.utils.torch import to_cuda
 
@@ -243,6 +239,10 @@ def sampled_rank1(output):
 
 
 def train(cfg, checkpoint, checkpoint_hash, args):
+    from experiments.lcrnet.model_family.LCRNet_GlobalDescrition import (
+        TripletLoss,
+        create_model as create_retrieval_model,
+    )
     data_root = Path(cfg.data.dataset_root)
     features = feature_root(data_root, checkpoint_hash)
     manifest = features / "manifest.json"
