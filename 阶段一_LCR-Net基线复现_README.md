@@ -189,7 +189,7 @@ python scripts/summarize_lcrnet_mini.py
 
 输出位于 `/workspace/lcrnet-output/stage1-baseline/registration/`：`loss_curves.png`、`validation_curves.png`、`train_metrics.csv`、`validation_metrics.csv`、`best_checkpoint.json`、`best-val-RR.pth.tar`。选择规则是 **02 验证 RR 最高**，平局依次取 RTE、RRE 更低者；RR 使用当前配置的 RRE < 5° 且 RTE < 2m。保存实验使用的代码提交、补丁、配置、随机种子和日志。相同 02 配对与训练预算下比较原版和 PointCNN++，不要用训练 loss 选最佳权重。
 
-检查至少数次参数更新、有限的训练/验证损失、下降趋势、保存的 `epoch-*.pth.tar`，并记录真实点云前向/反向的峰值显存。当前训练器不会自动产生名为 `best-model-*.tar` 的文件；从验证结果手动选权重并记录 epoch。
+检查训练 loss 有限且有下降趋势、验证 RR/RRE/RTE 有效、保存的 `epoch-*.pth.tar`，并记录真实点云前向/反向的峰值显存。当前训练器不会自动产生名为 `best-model-*.tar` 的文件；从验证结果手动选权重并记录 epoch。
 
 ### 检索训练与 mini 评测
 
@@ -207,7 +207,7 @@ python experiments/loop_detection/trainval_loop_detection.py --snapshot=/path/to
 可视化是检查手段，不是数据准备或训练的前置条件。
 
 - **Open3D：**建议在有桌面环境的 Mac 上抽查 02、05 各一帧点云，后续再看配准前后点云。KITTI `.bin` 不是 Open3D 可直接读取的通用点云文件；先用 `numpy.fromfile(path, dtype=np.float32).reshape(-1, 4)` 读取，再将前三列交给 `open3d.geometry.PointCloud`。服务器无图形桌面时不要直接运行 `draw_geometries`。参考 [Open3D 可视化文档](https://www.open3d.org/docs/release/tutorial/visualization/visualization.html)。
-- **TensorBoard：**训练时查看训练/验证 loss。输出根目录按上文 `config_model.py` 中的 `_C.output_root` 设置；确认事件文件产生后运行 `tensorboard --logdir /实际输出根目录/registration/snapshots/events --host 127.0.0.1 --port 6006`，再通过平台端口映射或 SSH 转发访问。若目录中没有事件文件，先检查训练日志与写入逻辑。参考 [PyTorch TensorBoard 文档](https://docs.pytorch.org/tutorials/recipes/recipes/tensorboard_with_pytorch.html)。
+- **TensorBoard：**训练时查看训练 loss 和验证 RR/RRE/RTE。输出根目录按上文 `config_model.py` 中的 `_C.output_root` 设置；确认事件文件产生后运行 `tensorboard --logdir /实际输出根目录/registration/snapshots/events --host 127.0.0.1 --port 6006`，再通过平台端口映射或 SSH 转发访问。若目录中没有事件文件，先检查训练日志与写入逻辑。参考 [PyTorch TensorBoard 文档](https://docs.pytorch.org/tutorials/recipes/recipes/tensorboard_with_pytorch.html)。
 
 ## 7. 本阶段完成条件与下一步
 
