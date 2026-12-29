@@ -93,7 +93,7 @@ def prepare_annotations(data_root):
 
 
 def feature_root(data_root, checkpoint_hash):
-    return data_root / "feature(kpconv4)" / checkpoint_hash[:12]
+    return data_root / "feature(kpconv4)" / (checkpoint_hash[:12] + "-fp16")
 
 
 def make_loader(dataset, collate, cfg, batch_size, workers, shuffle):
@@ -137,10 +137,14 @@ def preextract(cfg, checkpoint, checkpoint_hash, workers, limit):
                 output.parent.mkdir(parents=True, exist_ok=True)
                 result = model(to_cuda(batch))
                 feats = result["feats"].detach().cpu().numpy()
-                points = result["points"].detach().cpu().numpy()
                 if feats.ndim != 2 or feats.shape[1] != 1024 or not np.isfinite(feats).all():
                     raise RuntimeError(f"Invalid encoder features for {seq}:{idx}: {feats.shape}")
-                np.savez_compressed(output, feats=feats, points=points)
+                stored = feats.astype(np.float16)
+                if not np.isfinite(stored).all():
+                    raise RuntimeError(f"FP16 overflow for {seq}:{idx}")
+                temporary = output.with_name(output.stem + ".tmp.npz")
+                np.savez_compressed(temporary, feats=stored)
+                temporary.replace(output)
             counts[seq] += 1
             processed += 1
             if processed % 100 == 0:
@@ -152,6 +156,7 @@ def preextract(cfg, checkpoint, checkpoint_hash, workers, limit):
         "registration_checkpoint": str(checkpoint),
         "registration_sha256": checkpoint_hash,
         "registration_epoch": epoch,
+        "feature_dtype": "float16 on disk, float32 during retrieval training",
         "sequences": [2, 5],
         "frames_seen": counts,
         "complete": complete,
