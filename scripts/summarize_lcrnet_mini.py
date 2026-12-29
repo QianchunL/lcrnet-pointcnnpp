@@ -66,7 +66,7 @@ best_file = run_dir / "best-val-RR.pth.tar"
 shutil.copy2(snapshots / f"epoch-{best_epoch}.pth.tar", best_file)
 summary = {
     "best_epoch": best_epoch,
-    "selection_rule": "maximum validation RR; tie: lower RTE, RRE, loss",
+    "selection_rule": "maximum validation RR; tie: lower RTE, then RRE",
     "validation_pairs": 478,
     "train_anchors": 808,
     "validation_metrics": best_values,
