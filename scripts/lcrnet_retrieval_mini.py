@@ -93,8 +93,9 @@ def prepare_annotations(data_root):
     print(json.dumps({"annotation_dir": str(target), "records": counts}, indent=2))
 
 
-def feature_root(data_root, checkpoint_hash):
-    return data_root / "feature(kpconv4)" / (checkpoint_hash[:12] + "-fp16")
+def feature_root(data_root, checkpoint_hash, feature_dtype):
+    suffix = "fp16" if feature_dtype == "float16" else "fp32"
+    return data_root / "feature(kpconv4)" / (checkpoint_hash[:12] + "-" + suffix)
 
 
 def make_loader(dataset, collate, cfg, batch_size, workers, shuffle):
@@ -106,13 +107,13 @@ def make_loader(dataset, collate, cfg, batch_size, workers, shuffle):
     )
 
 
-def preextract(cfg, checkpoint, checkpoint_hash, workers, limit):
+def preextract(cfg, checkpoint, checkpoint_hash, workers, limit, feature_dtype):
     from experiments.lcrnet.datasets.loop_detection.kitti.dataset_overlap_online import (
         OdometryKittiPairDataset,
     )
 
     data_root = Path(cfg.data.dataset_root)
-    out_root = feature_root(data_root, checkpoint_hash)
+    out_root = feature_root(data_root, checkpoint_hash, feature_dtype)
     manifest = out_root / "manifest.json"
     if manifest.exists():
         old = json.loads(manifest.read_text())
@@ -142,9 +143,9 @@ def preextract(cfg, checkpoint, checkpoint_hash, workers, limit):
                 feats = result["feats"].detach().cpu().numpy()
                 if feats.ndim != 2 or feats.shape[1] != 1024 or not np.isfinite(feats).all():
                     raise RuntimeError(f"Invalid encoder features for {seq}:{idx}: {feats.shape}")
-                stored = feats.astype(np.float16)
+                stored = feats.astype(np.float16 if feature_dtype == "float16" else np.float32)
                 if not np.isfinite(stored).all():
-                    raise RuntimeError(f"FP16 overflow for {seq}:{idx}")
+                    raise RuntimeError(f"Feature overflow for {seq}:{idx}")
                 temporary = output.with_name(output.stem + ".tmp.npz")
                 np.savez_compressed(temporary, feats=stored)
                 temporary.replace(output)
@@ -159,7 +160,8 @@ def preextract(cfg, checkpoint, checkpoint_hash, workers, limit):
         "registration_checkpoint": str(checkpoint),
         "registration_sha256": checkpoint_hash,
         "registration_epoch": epoch,
-        "feature_dtype": "float16 on disk, float32 during retrieval training",
+        "feature_dtype": feature_dtype,
+        "training_dtype": "float32",
         "sequences": [2, 5],
         "frames_seen": counts,
         "complete": complete,
@@ -252,12 +254,16 @@ def train(cfg, checkpoint, checkpoint_hash, args):
         create_model as create_retrieval_model,
     )
     data_root = Path(cfg.data.dataset_root)
-    features = feature_root(data_root, checkpoint_hash)
+    features = feature_root(data_root, checkpoint_hash, args.feature_dtype)
     manifest = features / "manifest.json"
     if not manifest.is_file() or not json.loads(manifest.read_text()).get("complete"):
         raise RuntimeError(f"Complete feature extraction is required: {manifest}")
-    if json.loads(manifest.read_text())["registration_sha256"] != checkpoint_hash:
-        raise RuntimeError("Feature checkpoint SHA-256 does not match selected registration checkpoint")
+    feature_info = json.loads(manifest.read_text())
+    stored_dtype = feature_info["feature_dtype"]
+    if stored_dtype == "float16 on disk, float32 during retrieval training":
+        stored_dtype = "float16"  # Manifest written before the dtype CLI was added.
+    if feature_info["registration_sha256"] != checkpoint_hash or stored_dtype != args.feature_dtype:
+        raise RuntimeError("Feature manifest does not match checkpoint and dtype")
     train_set = MiniOverlapDataset(data_root, features, 5, args.pos_num, args.neg_num, True)
     val_set = MiniOverlapDataset(data_root, features, 2, args.pos_num, args.neg_num, False)
     train_loader = make_loader(train_set, train_loop_detection_collate_fn_stack_mode_halfonline,
@@ -274,7 +280,10 @@ def train(cfg, checkpoint, checkpoint_hash, args):
     scheduler = torch.optim.lr_scheduler.StepLR(
         optimizer, cfg.optim.lr_decay_steps, gamma=cfg.optim.lr_decay)
     loss_fn = TripletLoss(cfg.triplet_loss.margin).cuda()
-    out_dir = Path(cfg.output_root) / ("loop_detection_smoke" if args.smoke_batches else "loop_detection")
+    run_name = "loop_detection_smoke" if args.smoke_batches else "loop_detection"
+    if args.feature_dtype == "float32":
+        run_name += "_fp32"
+    out_dir = Path(cfg.output_root) / run_name
     out_dir.mkdir(parents=True, exist_ok=True)
     history = []
     best = -1.0
@@ -337,6 +346,7 @@ def train(cfg, checkpoint, checkpoint_hash, args):
         "selected_registration_epoch": epoch,
         "registration_sha256": checkpoint_hash,
         "feature_manifest": str(manifest),
+        "feature_dtype": args.feature_dtype,
         "train_sequence": 5,
         "validation_sequence": 2,
         "validation_metric": "sampled rank-1: nearest positive closer than nearest sampled negative",
@@ -356,14 +366,17 @@ def train(cfg, checkpoint, checkpoint_hash, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, default=Path("/workspace/mini_dataset"))
+    parser.add_argument("--output-root", type=Path, default=None)
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("prepare")
     extract = subparsers.add_parser("preextract")
     extract.add_argument("--checkpoint", type=Path, required=True)
+    extract.add_argument("--feature-dtype", choices=("float16", "float32"), default="float16")
     extract.add_argument("--workers", type=int, default=2)
     extract.add_argument("--limit", type=int, default=0, help="Limited check; leaves an incomplete manifest")
     fitting = subparsers.add_parser("train")
     fitting.add_argument("--checkpoint", type=Path, required=True)
+    fitting.add_argument("--feature-dtype", choices=("float16", "float32"), default="float16")
     fitting.add_argument("--epochs", type=int, default=10)
     fitting.add_argument("--batch-size", type=int, default=1)
     fitting.add_argument("--workers", type=int, default=2)
@@ -373,12 +386,14 @@ def main():
     args = parser.parse_args()
     cfg = make_cfg()
     cfg.data.dataset_root = str(args.data_root.resolve())
+    if args.output_root is not None:
+        cfg.output_root = str(args.output_root.resolve())
     if args.command == "prepare":
         prepare_annotations(args.data_root.resolve())
     else:
         checkpoint, digest = selected_checkpoint(args.checkpoint)
         if args.command == "preextract":
-            preextract(cfg, checkpoint, digest, args.workers, args.limit)
+            preextract(cfg, checkpoint, digest, args.workers, args.limit, args.feature_dtype)
         else:
             train(cfg, checkpoint, digest, args)
 
