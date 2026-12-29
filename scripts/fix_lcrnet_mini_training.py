@@ -84,6 +84,6 @@ patch(
 patch(
     "utils/engine/epoch_based_trainer.py",
     (("        self.save_snapshot(f'epoch-{self.epoch}.pth.tar')",
-      "        if self.epoch % 5 == 0 or self.epoch == self.max_epoch:\\n"
+      "        if self.epoch % 5 == 0 or self.epoch == self.max_epoch:\n"
       "            self.save_snapshot(f'epoch-{self.epoch}.pth.tar')"),),
 )
