@@ -147,13 +147,22 @@ python data/Kitti/downsample_pcd.py
 
 ## 5. 从头训练原版 mini 基线
 
-这是**新的训练**：不要传入官方 `best-model-mixed.tar` 作为训练结果。当前源码直接运行前须做以下最小修正：
+这是**新的训练**：不要传入官方 `best-model-mixed.tar` 作为训练结果。当前源码直接运行前须做以下最小修正。总仓库提供了可重复运行的脚本；在总仓库根目录执行：
 
-1. `experiments/registration/trainval_mixed.py` 将 `cfg.train.lc_text_root = 'mixed'` 改为 `'/mixed'`，因为数据集用字符串拼接 `dataset_root + lc_text_root`。
-2. 同文件的 `val_step` 把 `self.loss_func(output_dict)` 改为 `self.loss_func(output_dict, data_dict)`。
-3. `experiments/lcrnet/datasets/loop_closure/kitti/dataset.py` 的 mini 训练序列先设为 `[5]`，验证仍为 `[2]`。正式全量对照时另行固定无泄漏划分。
-4. `experiments/lcrnet/datasets/loop_closure/kitti/dataset.py` 的验证分支目前只读取前两个帧号，却在 `__getitem__` 访问 `metadata['transform']`。将 `mode == 'val'` 分支改为对每个验证序列调用已有的 `load_kitti_gt_pair_registration(txt_path, seq)`，以读取 `icp10/02` 中的 12 个变换数；否则首个验证样本会报 `KeyError: 'transform'`。
-5. mini 试运行的 epoch 与验证频率在配置中暂时缩小；默认配准训练 150 epoch，且第 30 轮以后每 5 轮才验证。记录这些临时设置，不能把 mini 指标当成正式结果。
+```bash
+cd /workspace/lcrnet-pointcnnpp
+git pull --ff-only
+python scripts/fix_lcrnet_mini_training.py
+```
+
+脚本修正以下问题：
+
+1. 训练使用序列 05，验证使用序列 02；训练清单路径改为 `/mixed`。
+2. 验证配对改用已有的 `load_kitti_gt_pair_registration` 读取 12 个变换数，避免缺少 `transform`。
+3. 验证损失调用传入 `data_dict`。
+4. 验证关闭随机点云增强与 DataLoader shuffle，使固定的 02 配对可重复评测。
+
+mini 试运行的 epoch 与验证频率仍需按实际训练时长设定；默认配准训练 150 epoch，且第 30 轮以后每 5 轮才验证。记录这些临时设置，不能把 mini 指标当成正式结果。
 
 准备好 `mixed/05.npz` 与文本 `mixed/02` 后，从 LCR-Net 根目录运行：
 
