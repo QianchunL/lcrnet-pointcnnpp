@@ -11,12 +11,11 @@ def patch(relative, replacements):
     source = path.read_text(encoding="utf-8")
     updated = source
     for old, new in replacements:
-        if old in updated:
-            if updated.count(old) != 1:
-                raise SystemExit(f"Expected exactly one match in {path}: {old[:80]}")
-            updated = updated.replace(old, new, 1)
-        elif new not in updated:
-            raise SystemExit(f"Expected source not found in {path}: {old[:80]}")
+        if new in updated:
+            continue
+        if updated.count(old) != 1:
+            raise SystemExit(f"Expected source not found exactly once in {path}: {old[:80]}")
+        updated = updated.replace(old, new, 1)
     ast.parse(updated, filename=str(path))
     if updated != source:
         path.write_text(updated, encoding="utf-8")
