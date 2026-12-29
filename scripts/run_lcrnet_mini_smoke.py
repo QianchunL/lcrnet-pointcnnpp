@@ -55,16 +55,18 @@ trainer = Trainer(cfg)
 print(f"Loader setup: {time.perf_counter() - started:.1f}s", flush=True)
 trainer.train_loader = LimitedLoader(trainer.train_loader, args.train_batches)
 trainer.val_loader = LimitedLoader(trainer.val_loader, args.val_batches)
+torch.cuda.reset_peak_memory_stats()
 
 started = time.perf_counter()
 trainer.run()
 torch.cuda.synchronize()
 train_seconds = time.perf_counter() - started
-print(f"Training: {len(trainer.train_loader)} batches in {train_seconds:.1f}s", flush=True)
+print(f"Training: {len(trainer.train_loader)} batches in {train_seconds:.1f}s; peak PyTorch GPU memory {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB", flush=True)
+torch.cuda.reset_peak_memory_stats()
 
 started = time.perf_counter()
 trainer.inference_epoch()
 torch.cuda.synchronize()
 val_seconds = time.perf_counter() - started
-print(f"Validation: {len(trainer.val_loader)} batches in {val_seconds:.1f}s", flush=True)
+print(f"Validation: {len(trainer.val_loader)} batches in {val_seconds:.1f}s; peak PyTorch GPU memory {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB", flush=True)
 print(f"Output: {cfg.output_dir}", flush=True)
