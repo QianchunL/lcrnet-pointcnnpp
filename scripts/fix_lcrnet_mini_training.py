@@ -79,3 +79,11 @@ patch(
     "utils/engine/epoch_based_trainer.py",
     (("if self.epoch>30 and  self.epoch%5==0 :", "if self.epoch % 5 == 0:"),),
 )
+
+# Keep validation checkpoints and the final epoch; saving all 150 may fill the 50GB disk.
+patch(
+    "utils/engine/epoch_based_trainer.py",
+    (("        self.save_snapshot(f'epoch-{self.epoch}.pth.tar')",
+      "        if self.epoch % 5 == 0 or self.epoch == self.max_epoch:\\n"
+      "            self.save_snapshot(f'epoch-{self.epoch}.pth.tar')"),),
+)
