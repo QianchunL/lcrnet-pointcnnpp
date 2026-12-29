@@ -115,3 +115,16 @@ patch(
          "    cfg.coarse_matching.num_correspondences = 256"),
     ),
 )
+
+# Validation uses evaluator metrics only: eval-mode forward omits the training-only mask.
+patch(
+    "experiments/registration/trainval_mixed.py",
+    ((
+        "        loss_dict = self.loss_func(output_dict, data_dict)\n"
+        "        result_dict = self.evaluator(output_dict, data_dict)\n"
+        "        loss_dict.update(result_dict)\n"
+        "        return output_dict, loss_dict",
+        "        result_dict = self.evaluator(output_dict, data_dict)\n"
+        "        return output_dict, result_dict",
+    ),),
+)
