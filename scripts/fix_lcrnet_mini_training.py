@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Apply verified mini-training fixes to the upstream LCR-Net submodule checkout."""
+import ast
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1] / "LCR-Net"
+
+
+def patch(relative, replacements):
+    path = root / relative
+    source = path.read_text(encoding="utf-8")
+    updated = source
+    for old, new in replacements:
+        if old in updated:
+            if updated.count(old) != 1:
+                raise SystemExit(f"Expected exactly one match in {path}: {old[:80]}")
+            updated = updated.replace(old, new, 1)
+        elif new not in updated:
+            raise SystemExit(f"Expected source not found in {path}: {old[:80]}")
+    ast.parse(updated, filename=str(path))
+    if updated != source:
+        path.write_text(updated, encoding="utf-8")
+        print(f"Fixed: {path}")
+    else:
+        print(f"Already fixed: {path}")
+
+
+patch(
+    "experiments/registration/trainval_mixed.py",
+    (
+        ("cfg.train.lc_text_root = 'mixed'", "cfg.train.lc_text_root = '/mixed'"),
+        ("loss_dict = self.loss_func(output_dict)", "loss_dict = self.loss_func(output_dict, data_dict)"),
+    ),
+)
+
+patch(
+    "experiments/lcrnet/datasets/loop_closure/kitti/dataset.py",
+    (
+        ("seq_list = [5,6,7,9]", "seq_list = [5]"),
+        (
+            "        else :\n            datasets = []\n            for seq in seq_list:\n\n                dataset = []",
+            "        elif mode == 'val':\n"
+            "            datasets = []\n"
+            "            for seq in seq_list:\n"
+            "                datasets.extend(load_kitti_gt_pair_registration(txt_path, seq))\n"
+            "            return datasets\n"
+            "        else :\n            datasets = []\n            for seq in seq_list:\n\n                dataset = []",
+        ),
+    ),
+)
+
+path = root / "experiments/lcrnet/dataset_loop_closure.py"
+source = path.read_text(encoding="utf-8")
+updated = source
+old_aug = "use_augmentation=cfg.train.use_augmentation,"
+new_aug = "use_augmentation=cfg.train.use_augmentation if mode == 'train' else False,"
+if old_aug in updated:
+    updated = updated.replace(old_aug, new_aug, 1)
+elif new_aug not in updated:
+    raise SystemExit(f"Expected augmentation setting not found: {path}")
+prefix = "    valid_loader = build_dataloader_stack_mode("
+if updated.count(prefix) != 1:
+    raise SystemExit(f"Expected one validation loader: {path}")
+before, after = updated.split(prefix, 1)
+if "shuffle=False," not in after.split("    return train_loader, valid_loader", 1)[0]:
+    if "shuffle=True," not in after:
+        raise SystemExit(f"Expected validation shuffle setting not found: {path}")
+    after = after.replace("shuffle=True,", "shuffle=False,", 1)
+updated = before + prefix + after
+ast.parse(updated, filename=str(path))
+if updated != source:
+    path.write_text(updated, encoding="utf-8")
+    print(f"Fixed: {path}")
+else:
+    print(f"Already fixed: {path}")
