@@ -164,9 +164,17 @@ python scripts/fix_lcrnet_mini_training.py
 
 mini 试运行的 epoch 与验证频率仍需按实际训练时长设定；默认配准训练 150 epoch，且第 30 轮以后每 5 轮才验证。记录这些临时设置，不能把 mini 指标当成正式结果。
 
-准备好 `mixed/05.npz` 与文本 `mixed/02` 后，从 LCR-Net 根目录运行：
+准备好 `mixed/05.npz` 与文本 `mixed/02` 后，先从总仓库根目录运行限量的前向、反向与验证计时（默认训练 20 批、验证 10 批，输出单独放在 `stage1-smoke`）：
 
 ```bash
+cd /workspace/lcrnet-pointcnnpp
+python scripts/run_lcrnet_mini_smoke.py
+```
+
+确认 loss 有限、显存与耗时可接受后，再从 LCR-Net 根目录运行完整训练；原版默认是 150 epoch，启动前按计时估算预算：
+
+```bash
+cd /workspace/lcrnet-pointcnnpp/LCR-Net
 python experiments/registration/trainval_mixed.py
 ```
 
