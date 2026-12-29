@@ -87,3 +87,20 @@ patch(
       "        if self.epoch % 5 == 0 or self.epoch == self.max_epoch:\n"
       "            self.save_snapshot(f'epoch-{self.epoch}.pth.tar')"),),
 )
+
+# The upstream threshold branch can return far more than the configured 256 matches.
+# Cap correspondences before gathering dense patch features to avoid validation OOM.
+patch(
+    "experiments/lcrnet/modules/geotransformer/superpoint_matching.py",
+    ((
+        "            ref_corr_indices = corr[:, 0].long()\n"
+        "            src_corr_indices = corr[:, 1].long()\n\n\n"
+        "        return ref_corr_indices, src_corr_indices, corr_scores",
+        "            top_scores, top_indices = corr_scores.topk(self.num_correspondences)\n"
+        "            corr = corr[top_indices]\n"
+        "            corr_scores = top_scores\n"
+        "            ref_corr_indices = corr[:, 0].long()\n"
+        "            src_corr_indices = corr[:, 1].long()\n\n\n"
+        "        return ref_corr_indices, src_corr_indices, corr_scores",
+    ),),
+)
