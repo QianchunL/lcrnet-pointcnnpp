@@ -21,7 +21,7 @@ from experiments.lcrnet.config_reg import make_cfg
 from experiments.lcrnet.dataset_loop_closure import train_valid_data_loader
 from experiments.lcrnet.loss_reg import Evaluator
 from experiments.lcrnet.model_family.LCRNet_Matching import create_model
-from utils.utils.torch import to_cuda
+from utils.utils.torch import initialize, to_cuda
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
@@ -54,6 +54,7 @@ def sha256(path):
     return digest.hexdigest()
 
 cfg = make_cfg()
+initialize(cfg.seed, cudnn_deterministic=True)
 cfg.coarse_matching.num_correspondences = 256
 cfg.train.lc_text_root = "/mixed"
 _, val_loader, neighbor_limits = train_valid_data_loader(cfg, False, "kitti")
@@ -167,6 +168,7 @@ metrics = {
     "checkpoint": str(checkpoint),
     "checkpoint_epoch": int(snapshot.get("epoch", -1)),
     "checkpoint_sha256": sha256(checkpoint),
+    "seed": cfg.seed,
     "rre_threshold_deg": cfg.eval.rre_threshold,
     "rte_threshold_m": cfg.eval.rte_threshold,
     "examples": [{"anchor_idx": rows[i]["anchor_idx"],
@@ -174,7 +176,7 @@ metrics = {
                  for i, label in selected],
     "note": "02 is the fixed mini validation set used to select the checkpoint, not an independent test set.",
 }
-reference = args.run_dir.resolve() / "best_checkpoint.json"
+reference = checkpoint.parent / "best_checkpoint.json"
 if reference.is_file() and not args.limit:
     expected = json.loads(reference.read_text())["validation_metrics"]
     metrics["delta_from_training_validation"] = {
