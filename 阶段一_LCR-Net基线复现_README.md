@@ -246,7 +246,19 @@ python scripts/summarize_lcrnet_retrieval_mini.py \
   --log-file /workspace/lcrnet-output/stage1-baseline/retrieval-resumable.log
 ```
 
-结果写到 `loop_detection_resumable/` 的 `retrieval_curves.png`、`retrieval_best.json` 和 `provenance/`。配准的逐对位姿与成功/失败样例仍待导出；完成这些记录后，阶段一 mini baseline 才算整理完毕。
+检索汇总脚本已在服务器运行：最佳轮次 10，所选 checkpoint SHA-256 为 `4a9e675cfe6cd4d11be6da6a96026755a343bc9caf142f04965df1c251c80f9a`；10 轮训练与验证共 4.291 小时。产物在 `loop_detection_resumable/`：`retrieval_curves.png`、`retrieval_best.json`、`metrics.csv`、`summary.json`、`best-val-sampled-rank1.pth.tar` 和 `provenance/`（代码补丁、配置、环境与日志）。
+
+配准已用所选第 10 轮 checkpoint 完整重跑固定的 478 对 02 验证配对，逐对保存估计/真值变换、RRE/RTE、成功标记及俯视样例图。最终复核固定 seed 7351、关闭增强，并使用原训练日志记录的邻居上限 `[53, 60, 68, 74]`；其结果与此前 seeded 校准复核一致：**474/478 成功，RR 0.991632、平均 RRE 0.175096°、平均 RTE 0.112932m**。训练时的 TensorBoard 汇总为 RR 0.991632、RRE 0.180671°、RTE 0.113774m；因此上表保留训练时选权重依据，逐对复核值单独报告，不把两者混写。最初未固定 seed 的导出得到 473/478 成功，作为排查运行设置的记录保留，不作为最终逐对复核值。
+
+逐对复核产物在 `registration/recheck-fixed-neighbors/`：`registration_pairs.csv`、`registration_transforms.npz`、`pair_export_summary.json`、`registration_examples.png`。样例图包括成功配对 2584→2594 与失败配对 1848→1855。所选配准 checkpoint SHA-256 为 `9c3ae39dbfe839ebef64617ba4e5b5dc7e999c6f62a76ef0a7a5a8604722ae1e`。重跑命令：
+
+```bash
+python scripts/export_lcrnet_registration_mini_pairs.py \
+  --run-dir /workspace/lcrnet-output/stage1-baseline/registration/recheck-fixed-neighbors-new \
+  --neighbor-limits 53 60 68 74
+```
+
+阶段一的**原版 mini baseline**至此完成训练、验证、权重选择、逐轮指标与必要样例记录。两项 02 指标均来自验证集；正式全量训练和独立测试仍属于后续阶段。开始 PointCNN++ mini 对照前，先按[存储规划与迁移](存储规划与迁移_README.md)把数据和两版特征缓存迁到持久化数据盘。
 
 ## 6. 可视化检查
 
@@ -260,6 +272,6 @@ python scripts/summarize_lcrnet_retrieval_mini.py \
 - 官方 `best-model-mixed.tar` 的 demo 推理成功，能输出描述子距离和位姿。
 - 原版 mini 配准从头训练可更新参数、损失有限且有下降趋势；验证样本与训练样本独立。
 - 原版 mini 检索已完成 10 轮训练和 02 验证；保存所选权重、逐轮指标与曲线。
-- 保存代码提交哈希、环境版本、mini pair 清单、配置、日志、所选权重与峰值显存。
+- 已保存代码提交哈希、环境版本、mini 配对数量、配置、日志和所选权重；峰值显存若未在运行日志中记录，应在后续相同配置短测中补充。
 
 下一阶段在**相同 mini 清单**上接入 PointCNN++。最后才按统一训练/验证/测试划分，分别从头训练原版和改进版并做全量评测。详细的全量实验设计保留在 [完整实验方案](LCR-Net_PointCNN++完整实验方案.md)。
