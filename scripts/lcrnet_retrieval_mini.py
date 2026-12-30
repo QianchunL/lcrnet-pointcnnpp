@@ -13,6 +13,7 @@ import random
 import re
 import shutil
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -209,7 +210,7 @@ class MiniOverlapDataset(Dataset):
 
     def __getitem__(self, item):
         anchor, positives, negatives = self.records[item]
-        rng = np.random.default_rng() if self.augment else np.random.default_rng(7351 + anchor)
+        rng = np.random if self.augment else np.random.default_rng(7351 + anchor)
         pos_ids = rng.choice(positives, self.pos_num, replace=len(positives) < self.pos_num)
         neg_ids = rng.choice(negatives, self.neg_num, replace=len(negatives) < self.neg_num)
         point_file = self.data_root / "downsampled_xyzi" / f"{self.seq:02d}" / f"{anchor:06d}.npy"
@@ -248,31 +249,59 @@ def sampled_rank1(output):
     return (pos_dist < neg_dist).float().mean().item()
 
 
+def atomic_torch_save(value, path):
+    temporary = path.with_name(path.name + ".tmp")
+    torch.save(value, temporary)
+    temporary.replace(path)
+
+
+def write_history(path, history):
+    temporary = path.with_name(path.name + ".tmp")
+    with open(temporary, "w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(history[-1]))
+        writer.writeheader()
+        writer.writerows(history)
+    temporary.replace(path)
+
+
 def train(cfg, checkpoint, checkpoint_hash, args):
     from experiments.lcrnet.model_family.LCRNet_GlobalDescrition import (
         TripletLoss,
         create_model as create_retrieval_model,
     )
+
+    if args.epochs < 1 or args.max_epochs_this_run < 0:
+        raise ValueError("--epochs must be positive and --max-epochs-this-run cannot be negative")
     data_root = Path(cfg.data.dataset_root)
     features = feature_root(data_root, checkpoint_hash, args.feature_dtype)
     manifest = features / "manifest.json"
-    if not manifest.is_file() or not json.loads(manifest.read_text()).get("complete"):
+    if not manifest.is_file():
         raise RuntimeError(f"Complete feature extraction is required: {manifest}")
     feature_info = json.loads(manifest.read_text())
+    if not feature_info.get("complete"):
+        raise RuntimeError(f"Feature extraction is incomplete: {manifest}")
     stored_dtype = feature_info["feature_dtype"]
     if stored_dtype == "float16 on disk, float32 during retrieval training":
         stored_dtype = "float16"  # Manifest written before the dtype CLI was added.
     if feature_info["registration_sha256"] != checkpoint_hash or stored_dtype != args.feature_dtype:
         raise RuntimeError("Feature manifest does not match checkpoint and dtype")
+
     train_set = MiniOverlapDataset(data_root, features, 5, args.pos_num, args.neg_num, True)
     val_set = MiniOverlapDataset(data_root, features, 2, args.pos_num, args.neg_num, False)
     train_loader = make_loader(train_set, train_loop_detection_collate_fn_stack_mode_halfonline,
                                cfg, args.batch_size, args.workers, True)
     val_loader = make_loader(val_set, train_loop_detection_collate_fn_stack_mode_halfonline,
                              cfg, 1, args.workers, False)
+
+    # Seed before initializing the NetVLAD head, not just before the first batch.
+    torch.manual_seed(cfg.seed)
+    np.random.seed(cfg.seed)
+    random.seed(cfg.seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
     cfg.train_mode = "half"
     model = create_retrieval_model(cfg).cuda()
-    epoch = load_registration_encoder(model, checkpoint)
+    registration_epoch = load_registration_encoder(model, checkpoint)
     for param in model.encoder.parameters():
         param.requires_grad_(False)
     optimizer = Adan(model.netvlad.parameters(), lr=cfg.optimadan.lr,
@@ -280,17 +309,66 @@ def train(cfg, checkpoint, checkpoint_hash, args):
     scheduler = torch.optim.lr_scheduler.StepLR(
         optimizer, cfg.optim.lr_decay_steps, gamma=cfg.optim.lr_decay)
     loss_fn = TripletLoss(cfg.triplet_loss.margin).cuda()
-    run_name = "loop_detection_smoke" if args.smoke_batches else "loop_detection"
+
+    run_name = args.run_name
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", run_name):
+        raise ValueError("--run-name must be a single directory name")
+    if args.smoke_batches:
+        run_name += "_smoke"
     if args.feature_dtype == "float32":
         run_name += "_fp32"
     out_dir = Path(cfg.output_root) / run_name
     out_dir.mkdir(parents=True, exist_ok=True)
+    last_path = out_dir / "last.pth.tar"
+    best_path = out_dir / "best-val-sampled-rank1.pth.tar"
+    metrics_path = out_dir / "metrics.csv"
+    config = {
+        "registration_sha256": checkpoint_hash,
+        "feature_dtype": args.feature_dtype,
+        "batch_size": args.batch_size,
+        "workers": args.workers,
+        "pos_num": args.pos_num,
+        "neg_num": args.neg_num,
+        "smoke_batches": args.smoke_batches,
+        "train_records": len(train_set),
+        "val_records": len(val_set),
+        "seed": cfg.seed,
+        "neighbor_limits": NEIGHBOR_LIMITS,
+    }
+
     history = []
-    best = -1.0
-    torch.manual_seed(cfg.seed)
-    np.random.seed(cfg.seed)
-    random.seed(cfg.seed)
-    for current_epoch in range(1, args.epochs + 1):
+    best_score = (-1.0, float("-inf"))
+    start_epoch = 0
+    if args.resume:
+        if not last_path.is_file():
+            raise FileNotFoundError(f"No complete-epoch resume checkpoint: {last_path}")
+        saved = torch.load(last_path, map_location="cpu", weights_only=False)
+        if saved["config"] != config:
+            raise RuntimeError("Resume config differs from the saved run")
+        model.load_state_dict(saved["model"], strict=True)
+        optimizer.load_state_dict(saved["optimizer"])
+        scheduler.load_state_dict(saved["scheduler"])
+        history = saved["history"]
+        start_epoch = int(saved["epoch"])
+        if len(history) != start_epoch or int(history[-1]["epoch"]) != start_epoch:
+            raise RuntimeError("Resume history and checkpoint epoch disagree")
+        best_score = tuple(saved["best_score"])
+        torch.set_rng_state(saved["torch_rng"])
+        torch.cuda.set_rng_state_all(saved["cuda_rng"])
+        np.random.set_state(saved["numpy_rng"])
+        random.setstate(saved["python_rng"])
+        print(f"Resuming {run_name} after epoch {start_epoch}", flush=True)
+    elif last_path.exists() or metrics_path.exists() or best_path.exists():
+        raise FileExistsError(f"Run directory already contains results: {out_dir}. Use --resume or another --run-name.")
+
+    stop_epoch = args.epochs
+    if args.max_epochs_this_run:
+        stop_epoch = min(stop_epoch, start_epoch + args.max_epochs_this_run)
+    print(json.dumps({"run_dir": str(out_dir), "start_epoch": start_epoch,
+                      "stop_epoch_this_run": stop_epoch, "target_epochs": args.epochs,
+                      "train_records": len(train_set), "val_records": len(val_set)}), flush=True)
+    for current_epoch in range(start_epoch + 1, stop_epoch + 1):
+        epoch_start = time.perf_counter()
         model.train()
         model.encoder.eval()
         train_losses = []
@@ -303,6 +381,9 @@ def train(cfg, checkpoint, checkpoint_hash, args):
             loss.backward()
             optimizer.step()
             train_losses.append(loss.item())
+            if step % 250 == 0:
+                print(f"epoch {current_epoch} train {step}/{len(train_loader)} "
+                      f"elapsed={time.perf_counter() - epoch_start:.0f}s", flush=True)
             if args.smoke_batches and step >= args.smoke_batches:
                 break
         scheduler.step()
@@ -311,15 +392,21 @@ def train(cfg, checkpoint, checkpoint_hash, args):
         ranks = []
         with torch.no_grad():
             for step, batch in enumerate(val_loader, 1):
-                # The upstream model only emits triplets in its training branch.
-                # Keep child modules in eval mode while selecting that branch.
+                # The upstream model emits triplets only in its training branch.
+                # Keep children in eval mode while selecting that branch.
                 model.training = True
                 try:
                     output = model(to_cuda(batch))
                 finally:
                     model.training = False
-                val_losses.append(loss_fn(output)["loss"].item())
+                val_loss = loss_fn(output)["loss"]
+                if not torch.isfinite(val_loss):
+                    raise RuntimeError(f"Non-finite val loss at epoch {current_epoch}, batch {step}")
+                val_losses.append(val_loss.item())
                 ranks.append(sampled_rank1(output))
+                if step % 250 == 0:
+                    print(f"epoch {current_epoch} val {step}/{len(val_loader)} "
+                          f"elapsed={time.perf_counter() - epoch_start:.0f}s", flush=True)
                 if args.smoke_batches and step >= args.smoke_batches:
                     break
         row = {
@@ -329,38 +416,60 @@ def train(cfg, checkpoint, checkpoint_hash, args):
             "val_sampled_rank1": float(np.mean(ranks)),
             "train_records": len(train_set),
             "val_records": len(val_set),
+            "epoch_seconds": round(time.perf_counter() - epoch_start, 2),
         }
+        mean_epoch_seconds = (sum(item["epoch_seconds"] for item in history)
+                              + row["epoch_seconds"]) / (len(history) + 1)
+        row["estimated_remaining_hours"] = round(
+            mean_epoch_seconds * (args.epochs - current_epoch) / 3600, 2)
         history.append(row)
-        with open(out_dir / "metrics.csv", "w", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(row))
-            writer.writeheader()
-            writer.writerows(history)
-        if row["val_sampled_rank1"] > best:
-            best = row["val_sampled_rank1"]
-            torch.save({"epoch": current_epoch, "model": model.state_dict(),
-                        "registration_sha256": checkpoint_hash, "metrics": row},
-                       out_dir / "best-val-sampled-rank1.pth.tar")
+        score = (row["val_sampled_rank1"], -row["val_loss"])
+        if score > best_score:
+            best_score = score
+            atomic_torch_save(
+                {"epoch": current_epoch, "model": model.state_dict(),
+                 "registration_sha256": checkpoint_hash, "metrics": row},
+                best_path,
+            )
+        # Save model, optimizer, scheduler, history and RNG states at every
+        # completed epoch. An interrupted epoch is repeated on the next run.
+        atomic_torch_save(
+            {"epoch": current_epoch, "model": model.state_dict(),
+             "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
+             "history": history, "best_score": best_score, "config": config,
+             "torch_rng": torch.get_rng_state(),
+             "cuda_rng": torch.cuda.get_rng_state_all(),
+             "numpy_rng": np.random.get_state(), "python_rng": random.getstate()},
+            last_path,
+        )
+        write_history(metrics_path, history)
         print(json.dumps(row), flush=True)
+
     summary = {
         "selected_registration_checkpoint": str(checkpoint),
-        "selected_registration_epoch": epoch,
+        "selected_registration_epoch": registration_epoch,
         "registration_sha256": checkpoint_hash,
         "feature_manifest": str(manifest),
         "feature_dtype": args.feature_dtype,
         "train_sequence": 5,
         "validation_sequence": 2,
         "validation_metric": "sampled rank-1: nearest positive closer than nearest sampled negative",
+        "selection_rule": "highest validation sampled rank-1; tie: lower validation loss",
         "validation_note": "Fixed 02 overlap records and candidate sampling; not full-sequence recall or paper AUC.",
-        "best_retrieval_checkpoint": str(out_dir / "best-val-sampled-rank1.pth.tar"),
-        "best_val_sampled_rank1": best,
-        "epochs": args.epochs,
+        "best_retrieval_checkpoint": str(best_path),
+        "last_resume_checkpoint": str(last_path),
+        "best_val_sampled_rank1": best_score[0],
+        "last_completed_epoch": history[-1]["epoch"] if history else 0,
+        "target_epochs": args.epochs,
+        "complete": bool(history and history[-1]["epoch"] >= args.epochs),
         "smoke_batches": args.smoke_batches,
-        "config": {"batch_size": args.batch_size, "pos_num": args.pos_num,
-                   "neg_num": args.neg_num, "seed": cfg.seed,
-                   "neighbor_limits": NEIGHBOR_LIMITS},
+        "config": config,
     }
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    print(json.dumps(summary, indent=2))
+    summary_path = out_dir / "summary.json"
+    temporary = summary_path.with_name(summary_path.name + ".tmp")
+    temporary.write_text(json.dumps(summary, indent=2) + "\n")
+    temporary.replace(summary_path)
+    print(json.dumps(summary, indent=2), flush=True)
 
 
 def main():
@@ -383,6 +492,10 @@ def main():
     fitting.add_argument("--pos-num", type=int, default=3)
     fitting.add_argument("--neg-num", type=int, default=3)
     fitting.add_argument("--smoke-batches", type=int, default=0)
+    fitting.add_argument("--run-name", default="loop_detection")
+    fitting.add_argument("--resume", action="store_true")
+    fitting.add_argument("--max-epochs-this-run", type=int, default=0,
+                         help="Stop after this many complete epochs; 0 means run to target")
     args = parser.parse_args()
     cfg = make_cfg()
     cfg.data.dataset_root = str(args.data_root.resolve())
