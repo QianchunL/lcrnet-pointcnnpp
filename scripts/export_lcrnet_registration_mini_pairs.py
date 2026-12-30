@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "LCR-Net"))
 
 from experiments.lcrnet.config_reg import make_cfg
-from experiments.lcrnet.dataset_loop_closure import train_valid_data_loader
+from experiments.lcrnet.data import registration_collate_fn_stack_mode, build_dataloader_stack_mode
+from experiments.lcrnet.datasets.loop_closure.kitti.dataset import OdometryKittiDataset
 from experiments.lcrnet.loss_reg import Evaluator
 from experiments.lcrnet.model_family.LCRNet_Matching import create_model
 from utils.utils.torch import initialize, to_cuda
@@ -34,6 +35,8 @@ parser.add_argument(
 )
 parser.add_argument("--limit", type=int, default=0, help="Short check, saved in pair-export-smoke/")
 parser.add_argument("--overwrite", action="store_true")
+parser.add_argument("--neighbor-limits", type=int, nargs=4, default=[53, 60, 68, 74],
+                    help="Four limits recorded by the selected registration training run")
 args = parser.parse_args()
 checkpoint = args.checkpoint.resolve()
 run_dir = args.run_dir.resolve()
@@ -57,9 +60,21 @@ cfg = make_cfg()
 initialize(cfg.seed, cudnn_deterministic=True)
 cfg.coarse_matching.num_correspondences = 256
 cfg.train.lc_text_root = "/mixed"
-_, val_loader, neighbor_limits = train_valid_data_loader(cfg, False, "kitti")
-if len(val_loader.dataset) != 478:
-    parser.error(f"Expected 478 fixed 02 validation pairs, got {len(val_loader.dataset)}")
+val_dataset = OdometryKittiDataset(
+    cfg.data.dataset_root, cfg.train.lc_text_root, "val",
+    point_limit=cfg.train.point_limit, use_augmentation=False,
+    ground_segmentation=cfg.train.ground_segmentation,
+)
+if len(val_dataset) != 478:
+    parser.error(f"Expected 478 fixed 02 validation pairs, got {len(val_dataset)}")
+neighbor_limits = args.neighbor_limits
+val_loader = build_dataloader_stack_mode(
+    val_dataset, registration_collate_fn_stack_mode,
+    cfg.backbone.num_stages, cfg.backbone.init_voxel_size,
+    cfg.backbone.init_radius, neighbor_limits,
+    batch_size=cfg.test.batch_size, num_workers=cfg.test.num_workers,
+    shuffle=False, distributed=False, precompute_data=True,
+)
 cfg.neighbor_limits = neighbor_limits
 model = create_model(cfg).cuda()
 snapshot = torch.load(checkpoint, map_location="cpu", weights_only=False)
@@ -169,6 +184,7 @@ metrics = {
     "checkpoint_epoch": int(snapshot.get("epoch", -1)),
     "checkpoint_sha256": sha256(checkpoint),
     "seed": cfg.seed,
+    "neighbor_limits": neighbor_limits,
     "rre_threshold_deg": cfg.eval.rre_threshold,
     "rte_threshold_m": cfg.eval.rte_threshold,
     "examples": [{"anchor_idx": rows[i]["anchor_idx"],
