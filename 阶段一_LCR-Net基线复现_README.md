@@ -195,7 +195,7 @@ python scripts/summarize_lcrnet_mini.py
 
 检索使用本次配准 mini 训练选出的第 10 轮权重。上游预提取脚本导入了不存在的初始化类、写死权重路径；上游检索训练的验证步骤为空，而且直接用配准训练的 `--snapshot` 会错误地尝试恢复另一模型的优化器。总仓库的 `scripts/lcrnet_retrieval_mini.py` 提供独立入口，不修改子模块源码。它严格加载配准 checkpoint 的 `encoder.*` 参数，只训练 NetVLAD 头，输出文件放在所选配准权重 SHA-256 对应的特征目录。特征以 FP16 缓存在磁盘、训练时转为 FP32；这是 mini 阶段为适应 50GB 系统盘所做的存储折中，应在原版与 PointCNN++ 对照中保持一致。
 
-服务器当前尚无 `/workspace/mini_dataset/overlap/overlap-based_gt_pairs/`。先从子模块自带 zip 解出 02/05 标注并检查数量，再用少量帧检查预提取及磁盘占用，确认空间充足后完成两条序列的特征提取。当前 FP16 样例约 3MB/帧，7422 帧粗估约 22GB；脚本在剩余空间低于 4GiB 时会停止。正式全量训练需要另行规划数据、特征和 checkpoint 的存储。命令从总仓库根目录运行：
+首次运行时，先从子模块自带 zip 解出 02/05 标注，再用少量帧检查预提取及磁盘占用。服务器已完成 02 的 4661 帧与 05 的 2761 帧 FP16 特征提取，manifest 为 `complete: true`；实际占用以 `du -sh` 为准。脚本在剩余空间低于 4GiB 时停止。正式全量训练的磁盘安排见[存储规划与迁移](存储规划与迁移_README.md)。首次准备命令从总仓库根目录运行：
 
 ```bash
 cd /workspace/lcrnet-pointcnnpp
@@ -205,16 +205,24 @@ python scripts/lcrnet_retrieval_mini.py prepare
 python scripts/lcrnet_retrieval_mini.py preextract --checkpoint "$REG_CKPT" --limit 2
 python scripts/lcrnet_retrieval_mini.py preextract --checkpoint "$REG_CKPT"
 python -m pip install pytorch-metric-learning
-python scripts/lcrnet_retrieval_mini.py train --checkpoint "$REG_CKPT" --epochs 1 --smoke-batches 2
+python scripts/lcrnet_retrieval_mini.py train --checkpoint "$REG_CKPT" --epochs 1 --smoke-batches 2 --run-name retrieval-check
 ```
 
-`preextract --limit 2` 会标记不完整；完整提取结束后 manifest 才标记 `complete: true`，训练才会启动。脚本遇到缺失标注、特征或权重参数不匹配会报错。查看短测 loss 有限、显存可接受后，按与后续 PointCNN++ mini 对照一致的预算运行检索探索训练，例如：
+`preextract --limit 2` 会标记不完整；完整提取结束后 manifest 才标记 `complete: true`，训练才会启动。已完成的两批短测训练/验证 loss 有限，但仅两条验证记录的 rank-1 不能当作正式结果。
+
+当前脚本按轮写 `epoch_seconds` 与预计剩余时间，每 250 批打印进度；每轮原子保存 `last.pth.tar`（模型、Adan 优化器、调度器、随机状态、历史）和最佳验证模型。用独立目录重新从配准权重开始，保留先前不可续训的 `loop_detection/` 一轮探索结果：
 
 ```bash
-python scripts/lcrnet_retrieval_mini.py train --checkpoint "$REG_CKPT" --epochs 10
+python scripts/lcrnet_retrieval_mini.py train --checkpoint "$REG_CKPT" --epochs 10 --run-name loop_detection_resumable
 ```
 
-产物在 `/workspace/lcrnet-output/stage1-baseline/loop_detection/`：`metrics.csv`、`summary.json`、`best-val-sampled-rank1.pth.tar`；短测另放在 `loop_detection_smoke/`。验证从 02 的 overlap 标注对每个锚帧固定采样正负候选，报告 triplet loss 与采样候选 rank-1。这个指标只用于 mini 调试与选权重，不是完整序列 Recall@1 或论文 AUC。检索正负候选仅来自各自同一序列；05 用于训练，02 仅用于选权重。
+如果只运行几轮后暂停，可在首次命令末尾加 `--max-epochs-this-run 3`，让它在完整的第 3 轮结束后自行退出。以后从相同目录恢复，目标仍是总计 10 轮：
+
+```bash
+python scripts/lcrnet_retrieval_mini.py train --checkpoint "$REG_CKPT" --epochs 10 --run-name loop_detection_resumable --resume
+```
+
+只有该脚本写出的 `last.pth.tar` 才支持完整续训；旧 `loop_detection/` 目录只有最佳模型，没有优化器状态，不能作为严格续训起点。新产物在 `/workspace/lcrnet-output/stage1-baseline/loop_detection_resumable/`：`metrics.csv`、`summary.json`、`last.pth.tar` 和 `best-val-sampled-rank1.pth.tar`。验证从 02 的 overlap 标注对锚帧固定采样正负候选，报告 triplet loss 与采样候选 rank-1。这个指标只用于 mini 调试与选权重，不是完整序列 Recall@1 或论文 AUC。检索正负候选仅来自各自同一序列；05 用于训练，02 仅用于选权重。
 
 记录 `git rev-parse HEAD`、子模块提交、`python -m pip freeze`、`nvidia-smi`、运行命令和日志；保留配准与检索的 JSON、CSV、曲线及所选 checkpoint。配准 mini 评测若需逐对成功/失败与估计位姿，仍需另做导出，不能从当前汇总 CSV 还原。
 
