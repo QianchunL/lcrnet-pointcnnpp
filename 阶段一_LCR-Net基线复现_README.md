@@ -2,7 +2,7 @@
 
 本阶段只使用 **原版 LCR-Net（KPConv 编码器）**。先用官方 `best-model-mixed.tar` 检查推理，再从头训练一个 mini KITTI 基线，确认配准和检索流程、损失及显存正常。PointCNN++ 的 mini 实验属于阶段二；两版模型的全量训练与正式评测属于阶段三。官方权重的输出不能当作自己训练的 baseline 成绩。
 
-本指南按仓库当前源码编写，尚未在你的 RTX 4090 实例上实跑。原仓库有几处需修正的路径和验证逻辑，下文标明了位置；遇到对应步骤时先完成修正。命令默认从项目总仓库开始执行。
+本文记录了 RTX 4090 上已完成的 05/02 mini 配准与检索探索训练。原仓库的路径和验证逻辑修正由总仓库脚本提供；命令默认从项目总仓库开始执行。
 
 ## 1. 开机前准备
 
@@ -226,6 +226,28 @@ python scripts/lcrnet_retrieval_mini.py train --checkpoint "$REG_CKPT" --epochs 
 
 记录 `git rev-parse HEAD`、子模块提交、`python -m pip freeze`、`nvidia-smi`、运行命令和日志；保留配准与检索的 JSON、CSV、曲线及所选 checkpoint。配准 mini 评测若需逐对成功/失败与估计位姿，仍需另做导出，不能从当前汇总 CSV 还原。
 
+
+### 已完成的原版 mini 结果（2026-12-30）
+
+| 模块 | 训练 / 验证 | 最佳轮次与选权重规则 | 指标 |
+| --- | --- | --- | --- |
+| 配准 | 05：808 个训练锚帧；02：478 个固定验证配对 | 第 10 轮；验证 RR 最高 | RR 0.991632、RRE 0.180671°、RTE 0.113774m；训练 loss 第 1→10 轮为 6.099→3.770 |
+| 检索 | 05：2700 条可用 overlap 训练记录；02：4450 条可用验证记录 | 第 10 轮；采样 rank-1 最高，平局取验证 loss 低者 | 采样 rank-1 0.995955、验证 triplet loss 0.498013；训练 loss 第 1→10 轮为 0.546901→0.091089 |
+
+检索使用所选配准 checkpoint 的 KPConv 编码器；特征 FP16 落盘、训练读入 FP32，固定采样 3 个正例和 3 个负例，种子 7351。运行时总仓库提交为 `6d707a3c4e56a66387f73b6dc6e04b1f6e943ffd`，LCR-Net 子模块提交为 `b1d2263bdd7fcbbd96e59b9dbf4f74895675878d`，且子模块有预期的本地修正。02 是选权重验证集，不是独立测试集；检索采样 rank-1 不是完整序列 Recall@1 或论文 AUC。
+
+从总仓库根目录运行汇总脚本，校验逐轮 CSV 与最佳权重轮次，生成检索曲线、最佳权重摘要、代码补丁与环境记录：
+
+```bash
+cd /workspace/lcrnet-pointcnnpp
+git pull --ff-only
+python scripts/summarize_lcrnet_retrieval_mini.py \
+  --training-commit 6d707a3c4e56a66387f73b6dc6e04b1f6e943ffd \
+  --log-file /workspace/lcrnet-output/stage1-baseline/retrieval-resumable.log
+```
+
+结果写到 `loop_detection_resumable/` 的 `retrieval_curves.png`、`retrieval_best.json` 和 `provenance/`。配准的逐对位姿与成功/失败样例仍待导出；完成这些记录后，阶段一 mini baseline 才算整理完毕。
+
 ## 6. 可视化检查
 
 可视化是检查手段，不是数据准备或训练的前置条件。
@@ -237,7 +259,7 @@ python scripts/lcrnet_retrieval_mini.py train --checkpoint "$REG_CKPT" --epochs 
 
 - 官方 `best-model-mixed.tar` 的 demo 推理成功，能输出描述子距离和位姿。
 - 原版 mini 配准从头训练可更新参数、损失有限且有下降趋势；验证样本与训练样本独立。
-- 检索训练流程经过修正后可产生有效 loss 与验证结果；若尚未完成，明确记录阻塞点，不把阶段一标为完成。
+- 原版 mini 检索已完成 10 轮训练和 02 验证；保存所选权重、逐轮指标与曲线。
 - 保存代码提交哈希、环境版本、mini pair 清单、配置、日志、所选权重与峰值显存。
 
 下一阶段在**相同 mini 清单**上接入 PointCNN++。最后才按统一训练/验证/测试划分，分别从头训练原版和改进版并做全量评测。详细的全量实验设计保留在 [完整实验方案](LCR-Net_PointCNN++完整实验方案.md)。
