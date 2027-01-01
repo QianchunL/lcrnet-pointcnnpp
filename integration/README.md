@@ -1,6 +1,6 @@
 # P1 implementation and smoke tests
 
-This commit implements the adapter and shared factory. GPU correctness and 4090 memory feasibility remain unverified until the server smoke tests pass.
+The adapter and shared factory are implemented. User-reported RTX 4090 tests passed operator and encoder forward/backward, sample isolation, and full registration optimizer steps on synthetic identity pairs. At 26,327 points per frame (52,654 total), reported registration peaks were 6.4117 GiB allocated / 6.7715 GiB reserved. This is one scan, one synthetic pair, not a worst-case training bound or validation result.
 
 Install model-entry wiring with:
 ```bash
@@ -36,3 +36,21 @@ Run only after pinned CUTLASS download and Pointelligence extension compilation 
 After small tests pass, repeat with --max-points 30000 --registration to assess actual-scale memory; this is a feasibility gate rather than a recommendation to skip incremental testing. Genuine paired-dataset training smoke and retrieval/combined forward tests remain necessary before long runs. Do not claim numerical parity or GPU test success from static checks.
 
 The launcher adds both submodule roots to Python's import path. Existing retrieval and combination constructors are wired to the same factory, but only the registration forward is exercised by the new full-model smoke. Existing retrieval checkpoint hash caching prevents cross-checkpoint reuse, but full architecture/preprocessing cache metadata still needs the later training integration.
+
+## Real 05 augmented-pair training smoke
+
+After the identity-pair tests pass:
+```bash
+cd /workspace/lcrnet-pointcnnpp
+git pull --ff-only
+python scripts/install_pointcnnpp_adapter.py
+python scripts/smoke_pointcnnpp_real_pairs.py --steps 10 --point-limit 30000
+```
+
+The script explicitly requests train sequence [5] from the existing /mixed metadata, keeps baseline augmentation settings and Adam configuration, and initializes a fresh PointCNN++ registration model. No manual config edits, no old optimizer/epoch restoration. Vote_Encoder and KPDecoder participate in training. Point limit applies separately to each frame before augmentation.
+
+Outputs go to a newly created /workspace/lcrnet-output/stage2-pointcnnpp/real-pair-smoke-<UTC timestamp>/ directory. Override with --output-root and --run-name; existing run directories are refused. The baseline output path is rejected. Files: config.json (environment, code revisions, architecture, augmentation, optimizer), steps.jsonl (pair IDs, four-layer lengths, losses, gradient norm, parameter update check, neighborhood statistics, time and memory), summary.json. Runtime failures during the loop write failure.json and preserve completed rows.
+
+No feature extraction, 02 validation, checkpoint selection or saved model weights occur. A short smoke does not assess convergence; different augmented pairs need not yield monotonically decreasing loss. Timing includes the first-call overhead, and the first step includes lazy optimizer state initialization. It is a diagnostic rather than a warmed benchmark.
+
+Formal mini training, validation, resumable checkpoint/output metadata and retrieval cache integration follow after this gate. The fixed neighborhood limits are the same [64,65,74,80] used in existing mini checks, not a fresh calibration.
