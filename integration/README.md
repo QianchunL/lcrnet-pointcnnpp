@@ -92,3 +92,34 @@ metrics.csv stores mean training losses, validation RR/RRE/RTE/PIR/IR, timings a
 Sample loading/collation is single-process in this entry for predictable RNG restoration. This differs from the baseline's worker configuration, so wall-clock speed is not an encoder speed comparison. Validation uses a fixed separate seed, restoring training RNG afterward; order/seeding need not reproduce the baseline training trajectory exactly. Same data protocol and training hyperparameters support the mini accuracy comparison; report adapter LayerNorm/bottleneck design as part of the change.
 
 CPU CI tests exercise serialized Adam/StepLR/RNG resume against an uninterrupted optimization trajectory, and regeneration of best weights from the authoritative checkpoint. GPU validation, best model accuracy and long-run stability are not established by CPU tests. Retrieval checkpoint/cache integration remains a subsequent task after selecting the P1 registration model.
+
+## Completed P1 training and paired recheck
+
+User-reported P1 training completed 10 epochs. Selection chose epoch 5: RR 476/478 = 0.9958158996, all-pair RTE 0.06437445 m and RRE 0.23002082 deg. Epoch 10: RR 475/478 = 0.9937238494, RTE 0.06340422 m and RRE 0.21142628 deg. These are original training-validation values. No independent test has been performed.
+
+Run the new common-input recheck first on two pairs:
+```bash
+cd /workspace/lcrnet-pointcnnpp
+git pull --ff-only
+python scripts/install_pointcnnpp_adapter.py
+python scripts/compare_pointcnnpp_registration_mini.py --limit 2
+```
+After the diagnostic succeeds, run all 478:
+```bash
+python scripts/compare_pointcnnpp_registration_mini.py
+```
+Default output is stage2-pointcnnpp/registration/paired-recheck/; diagnostic goes under its smoke/ child. Existing output directories are refused. Use a fresh --output path to repeat. Original training files and baseline outputs are preserved.
+
+The script loads B0 epoch-10 and P1 selected checkpoints with strict model-state checks; P1 structure comes from its checkpoint config. Each pair is sampled once with seed 7351+100000+pair_index, then both models consume the same point tensors and pyramid, with [53,60,68,74] neighborhood caps, no augmentation and a 30k-point cap. This shared-input recheck differs in seeding from both original validation runs, so original and recheck metrics are reported separately. B0 checkpoint/config provenance remains anchored in stage1 records; the script checks P1 caps and thresholds before evaluation.
+
+Artifacts:
+- paired_results.csv: pair IDs, input hashes, both models' RRE/RTE/RR/PIR/IR and outcome category; flushed incrementally.
+- paired_transforms.npz: ground truth and both estimates in CSV order.
+- comparison.json / comparison.md: all-pair means/median/P95, success-only means, and matched success/failure counts.
+- paired_examples.png: same sampled raw points shown before alignment and after each model's estimate; representative changed/common outcomes.
+- p1_training_curves.png, p1_metrics.csv, p1_summary.json, p1_config.json: original P1 training curves and source records copied for provenance.
+- protocol.json and manifest.json: protocol, checkpoint epochs/SHA-256 and artifact hashes.
+
+Recheck is inference only and does not modify weights. No per-model speedup is inferred; both models stay on the GPU and this tool is not a fair efficiency benchmark. Empty-match PIR/IR means count as zero and are flagged per pair; non-finite pose errors fail explicitly. Final report complete=true requires 478 pairs. Hash manifests support transfer verification; they are not an external checkpoint backup. Copy selected weights and report artifacts to external storage separately.
+
+CPU tests verify all-pair versus success-only denominators and zero-success handling. GPU loading, plotting and common-input inference still require the server diagnostic. Retrieval integration and disk-space estimation for new all-sequence features remain subsequent work.
