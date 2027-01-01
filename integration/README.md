@@ -53,4 +53,42 @@ Outputs go to a newly created /workspace/lcrnet-output/stage2-pointcnnpp/real-pa
 
 No feature extraction, 02 validation, checkpoint selection or saved model weights occur. A short smoke does not assess convergence; different augmented pairs need not yield monotonically decreasing loss. Timing includes the first-call overhead, and the first step includes lazy optimizer state initialization. It is a diagnostic rather than a warmed benchmark.
 
-Formal mini training, validation, resumable checkpoint/output metadata and retrieval cache integration follow after this gate. The fixed neighborhood limits are the same [64,65,74,80] used in existing mini checks, not a fresh calibration.
+Formal mini training/validation and resumable checkpoint metadata are implemented below; retrieval cache integration follows after selecting the registration model. The fixed neighborhood limits are the same [64,65,74,80] used in existing mini checks, not a fresh calibration.
+
+## Formal P1 mini registration
+
+User-reported real-pair 05 augmented smoke completed 10 steps, with maximum allocated/reserved GPU memory 6.1977/6.8848 GiB. This supports feasibility, not convergence or a worst-case memory guarantee.
+
+`scripts/train_pointcnnpp_registration_mini.py` trains a fresh model on 808 anchors from 05 /mixed, validates on 478 fixed 02 pairs without augmentation, and preserves original Vote_Encoder/KPDecoder. Default budget: 10 epochs, batch 1, 30,000-point cap per frame, original Adam and StepLR parameters. The formal neighborhood limits are **[53,60,68,74]**, matching the recorded registration baseline; earlier feasibility smoke used [64,65,74,80]. These limits affect retained KPConv modules/preprocessing; PointCNN++ independently constructs radius triplets. PointCNN++ debug statistics are disabled for formal training.
+
+First exercise train/validation and complete-epoch resume in an isolated smoke directory:
+```bash
+cd /workspace/lcrnet-pointcnnpp
+git pull --ff-only
+python scripts/install_pointcnnpp_adapter.py
+python -m unittest discover -s tests -v
+python scripts/train_pointcnnpp_registration_mini.py --epochs 2 --smoke-batches 2 --max-epochs-this-run 1
+python scripts/train_pointcnnpp_registration_mini.py --epochs 2 --smoke-batches 2 --max-epochs-this-run 1 --resume
+```
+
+The two commands use registration_smoke/, validate on two pairs each epoch, and must not be reported as full validation results. If rerunning an existing smoke experiment, use a fresh --run-name or resume the matching run. The GPU implementation of this new training/validation loop still requires these server checks.
+
+After successful smoke, start the formal run:
+```bash
+python scripts/train_pointcnnpp_registration_mini.py --epochs 10
+```
+Resume after interruption:
+```bash
+python scripts/train_pointcnnpp_registration_mini.py --epochs 10 --resume
+```
+Optionally stop at a completed epoch boundary by adding --max-epochs-this-run 1 to either command. Keep the target --epochs unchanged when resuming.
+
+Output: /workspace/lcrnet-output/stage2-pointcnnpp/registration/. Fresh runs refuse an existing directory. Checkpoints are last.pth.tar and best-val-RR.pth.tar; no per-epoch weight accumulation. Last stores current model, Adam, scheduler, random states, metrics history, best model and full config. It is saved atomically after each complete epoch. An interrupted epoch repeats; CSV/summary/best are regenerated from last on resume. This duplicates best weights in last intentionally to recover consistent best artifacts after an interrupted write. Check output disk space before running; the script requires 3 GiB free at epoch boundaries. No all-sequence feature cache is created.
+
+Validation runs at epochs 5/10, and at the target final epoch; smoke runs validate every epoch. Best selection maximizes RR, ties minimize all-pair RTE then RRE. RR uses the original evaluator thresholds. CSV records all-pair means for errors; no success-only filtering. Undefined PIR/IR means for empty matches count as zero precision and are counted separately. Non-finite pose errors, losses or gradients stop the run. 02 remains a weight-selection validation set.
+
+metrics.csv stores mean training losses, validation RR/RRE/RTE/PIR/IR, timings and allocated/reserved GPU peaks for training and validation separately. config.json records architecture, augmentation, optimizer, dataset metadata fingerprint, source hashes and environment. Resume checks configuration, code hashes and metadata; changed training code or target budget is rejected rather than silently mixed.
+
+Sample loading/collation is single-process in this entry for predictable RNG restoration. This differs from the baseline's worker configuration, so wall-clock speed is not an encoder speed comparison. Validation uses a fixed separate seed, restoring training RNG afterward; order/seeding need not reproduce the baseline training trajectory exactly. Same data protocol and training hyperparameters support the mini accuracy comparison; report adapter LayerNorm/bottleneck design as part of the change.
+
+CPU CI tests exercise serialized Adam/StepLR/RNG resume against an uninterrupted optimization trajectory, and regeneration of best weights from the authoritative checkpoint. GPU validation, best model accuracy and long-run stability are not established by CPU tests. Retrieval checkpoint/cache integration remains a subsequent task after selecting the P1 registration model.
