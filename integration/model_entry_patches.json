@@ -1,0 +1,22 @@
+[
+  {
+    "path": "experiments/lcrnet/model_family/LCRNet_Matching.py",
+    "old": "self.encoder = KPEncoder(\n            cfg.backbone.input_dim,\n            cfg.backbone.init_dim,\n            cfg.backbone.kernel_size,\n            cfg.backbone.init_radius,\n            cfg.backbone.init_sigma,\n            cfg.backbone.group_norm\n            )",
+    "new": "self.encoder = build_encoder(cfg)"
+  },
+  {
+    "path": "experiments/lcrnet/model_family/LCRNet_GlobalDescrition.py",
+    "old": "self.encoder = KPEncoder(\n            cfg.backbone.input_dim,\n            cfg.backbone.init_dim,\n            cfg.backbone.kernel_size,\n            cfg.backbone.init_radius,\n            cfg.backbone.init_sigma,\n            cfg.backbone.group_norm)",
+    "new": "self.encoder = build_encoder(cfg)"
+  },
+  {
+    "path": "experiments/lcrnet/model_family/LCRNet.py",
+    "old": "self.encoder = KPEncoder(\n            cfg.backbone.input_dim,\n            cfg.backbone.init_dim,\n            cfg.backbone.kernel_size,\n            cfg.backbone.init_radius,\n            cfg.backbone.init_sigma,\n            cfg.backbone.group_norm\n            )",
+    "new": "self.encoder = build_encoder(cfg)"
+  },
+  {
+    "path": "experiments/loop_detection/preextract/LCRNet_backbone.py",
+    "old": "self.encoder = KPEncoder(\n            cfg.backbone.input_dim,\n            cfg.backbone.init_dim,\n            cfg.backbone.kernel_size,\n            cfg.backbone.init_radius,\n            cfg.backbone.init_sigma,\n            cfg.backbone.group_norm)",
+    "new": "self.encoder = build_encoder(cfg)"
+  }
+]
