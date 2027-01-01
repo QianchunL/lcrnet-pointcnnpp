@@ -27,6 +27,8 @@ def main():
     from utils.utils.torch import to_cuda
     torch.manual_seed(7351)
     cfg = make_cfg()
+    # Normally supplied by the dataset loader; this standalone smoke has none.
+    cfg.neighbor_limits = [64, 65, 74, 80]
     cfg.backbone.backbone_type = "pointcnnpp"
     cfg.backbone.pointcnnpp = {"debug": True}
     scan = np.load(args.scan)[:, :3]
@@ -36,7 +38,7 @@ def main():
     points = torch.cat([a, a])
     lengths = torch.tensor([len(a), len(a)], dtype=torch.long)
     data = precompute_data_stack_mode(points, lengths, 4, cfg.backbone.init_voxel_size,
-                                     cfg.backbone.init_radius, [64, 65, 74, 80])
+                                     cfg.backbone.init_radius, cfg.neighbor_limits)
     data["features"] = torch.ones((len(points), 1))
     data["transform"] = torch.eye(4)
     data = to_cuda(data)
@@ -67,7 +69,7 @@ def main():
     if torch.equal(before, next(encoder.parameters()).detach()):
         raise RuntimeError("Encoder parameter did not update")
     torch.cuda.synchronize()
-    report = {"encoder_shapes": [list(x.shape) for x in out], "rules": stats,
+    report = {"neighbor_limits": list(cfg.neighbor_limits), "encoder_shapes": [list(x.shape) for x in out], "rules": stats,
               "loss": float(loss.detach()), "parameters": sum(p.numel() for p in encoder.parameters()),
               "elapsed_seconds": time.perf_counter() - started,
               "peak_allocated_gib": torch.cuda.max_memory_allocated() / 2**30,
