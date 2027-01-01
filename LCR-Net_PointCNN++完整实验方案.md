@@ -1,5 +1,11 @@
 # LCR-Net × PointCNN++：实现与完整实验方案
 
+> **当前执行范围：mini 第二阶段 P1。** 05 训练、02 验证；02 用于选权重，不是独立测试集。第一阶段原版 baseline 已完成：配准第 10 轮 RR 0.991632，检索第 10 轮 sampled rank-1 0.995955；待补峰值显存和外部备份。第二阶段尚未运行，先解决锁定 CUTLASS 下载、编译扩展及算子短测。
+>
+> **接入决策：只替换 KPEncoder，保留 Vote_Encoder 和 KPDecoder。** Vote_Encoder 的 KPConv 替换为可选后续扩展；解码器替换不是必做实验。当前只有方案和单层算子短测，完整适配器尚未实现或通过 GPU 验证。
+>
+> 实施接口、双帧特征布局、原架构/目标架构对照和验收顺序以 [代码梳理与接入方案](代码梳理与接入方案.md) 为准。下文全量实验、额外数据集与部署建议是后续规划，不代表本阶段已执行或需要立即执行；历史价格与环境建议不视为当前报价或服务器实测状态。
+
 本方案对应本地 `LCR-Net/` 与 `pointelligence/` 的当前源码版本。研究问题是：**在保持 LCR-Net 检索与配准任务定义、训练数据和评测条件一致时，将 KPEncoder 换为 PointCNN++ 原生点卷积编码器，能否改善精度、速度或显存？** 先完成受控的骨干替换，再研究是否扩展到投票模块。参考：[LCR-Net 论文](https://arxiv.org/pdf/2309.08086)、[PointCNN++ 论文](https://arxiv.org/abs/2511.23227)、两个仓库的 README。
 
 ## 1. “只替换 KPEncoder”到底意味着什么
@@ -16,7 +22,7 @@
 | 预提取 `preextract/LCRNet_backbone.py` 与脚本 | 若使用 `half/offline` 检索训练，必须用**新编码器的当前 checkpoint**重新提取特征，并用分开的缓存目录。 |
 | 配置、checkpoint 与评测 | 加骨干类型、点卷积 kernel/半径、输出目录；重新训练或只迁移兼容的头部参数，不能把 KPEncoder 权重或旧优化器状态当作新编码器初始化。 |
 
-`Vote_Encoder` 中仍有 KPConv 残差块，`KPDecoder` 主要是 unary 层和最近邻上采样。因此“只换 KPEncoder”的模型应准确称为 **PointCNN++ 骨干 + LCR-Net 其余模块**。如果最终目标是完全去掉 KPConv，再增加 `Vote_Encoder` 的点卷积替换，作为独立消融，不与第一阶段改动混在一起。源码入口见 `LCR-Net/experiments/lcrnet/backbone4.py`、三个 `model_family` 模型、`pointelligence/layers/conv.py` 与 `layers/triplets.py`。
+`Vote_Encoder` 中仍有 KPConv 残差块，`KPDecoder` 在锁定版本中没有调用 KPConv 空间卷积，使用 unary 层、跳连和最近邻上采样。其实际输入为 `128/256/512/256`：最粗层 1024 维编码特征已经被 Transformer 的 256 维输出替换。因此“只换 KPEncoder”的模型应准确称为 **PointCNN++ 骨干 + LCR-Net 其余模块**。如果最终目标是完全去掉 KPConv，再增加 `Vote_Encoder` 的点卷积替换，作为独立消融，不与第一阶段改动混在一起。源码入口见 `LCR-Net/experiments/lcrnet/backbone4.py`、三个 `model_family` 模型、`pointelligence/layers/conv.py` 与 `layers/triplets.py`。
 
 ## 2. 编码器实现契约
 
@@ -92,7 +98,7 @@
 | --- | --- | --- | --- | --- |
 | B0 | 原 KPEncoder | 原 KPConv VoteEncoder | 冻结编码器 + NetVLAD | 同环境复现基线 |
 | P1 | PointCNN++ 四层编码器 | 原 KPConv VoteEncoder | 冻结编码器 + NetVLAD | **主实验：只替换 KPEncoder** |
-| P2 | PointCNN++ 四层编码器 | PointCNN++ 投票后聚合 | 冻结编码器 + NetVLAD | 完全去除特征路径中的 KPConv，单独消融 |
+| P2（可选扩展） | PointCNN++ 四层编码器 | PointCNN++ 投票后聚合 | 冻结编码器 + NetVLAD | 完全去除特征路径中的 KPConv，单独消融 |
 | P3（可选） | PointCNN++ 自采样编码器 | 与 P2 一致 | 冻结编码器 + NetVLAD | 检验原生采样/几何算子的增益与代价 |
 
 先在验证集选 PointCNN++ 半径、层数和 kernel，**测试集只运行冻结配置**。B0/P1 至少使用相同三组随机种子，报告均值±标准差；若训练成本受限，也要公布每组固定种子和单次结果，不宣称统计显著性。主表含前述每项指标和效率；附表给每个序列、两种闭环 pair 集、LGR/RANSAC、成功/失败条件下的误差。保存逐 pair 结果、检索候选列表、曲线数据、失败样本可视化、命令、配置、提交哈希、环境信息与 checkpoint。论文原始数值只用于外部参照，核心结论来自 B0 与 P1 的同条件重跑。
