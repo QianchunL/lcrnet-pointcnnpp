@@ -23,7 +23,8 @@ from torch.utils.data import Dataset
 
 ROOT = Path(__file__).resolve().parents[1]
 LCR_ROOT = ROOT / "LCR-Net"
-sys.path.insert(0, str(LCR_ROOT))
+sys.path[:0] = [str(ROOT), str(LCR_ROOT), str(ROOT / "pointelligence")]
+from integration.retrieval_cache import cache_root, check_manifest, capacity
 
 from experiments.lcrnet.config_ld import make_cfg
 from experiments.lcrnet.data import (
@@ -51,6 +52,62 @@ def selected_checkpoint(path):
     if not path.is_file():
         raise FileNotFoundError(f"Selected registration checkpoint is missing: {path}")
     return path, sha256(path)
+
+
+
+def configure_encoder(cfg, checkpoint):
+    state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    extra = state["model"].get("encoder._extra_state")
+    if extra is None:
+        cfg.backbone.backbone_type = "kpconv"
+        cfg.retrieval_descriptor = None
+        return
+    if state.get("config", {}).get("smoke_batches"):
+        raise RuntimeError("Cannot use a smoke registration checkpoint")
+    cfg.backbone.backbone_type = "pointcnnpp"
+    cfg.backbone.pointcnnpp = {key: extra[key] for key in ("radii", "cross_radii", "widths", "blocks")}
+    cfg.backbone.pointcnnpp["debug"] = False
+    installed = LCR_ROOT / "experiments/lcrnet/pointcnnpp"
+    sources = {}
+    for name in ("encoder.py", "factory.py"):
+        if sha256(installed / name) != sha256(ROOT / "integration/pointcnnpp" / name):
+            raise RuntimeError("Re-run scripts/install_pointcnnpp_adapter.py after git pull")
+        sources[name] = sha256(installed / name)
+    cfg.retrieval_descriptor = {
+        "backbone_type": "pointcnnpp", "spec": extra, "encoder_sources": sources,
+        "data_source": sha256(LCR_ROOT / "experiments/lcrnet/data.py"),
+        "torch": torch.__version__, "point_limit": None,
+        "voxel_size": cfg.backbone.init_voxel_size, "radius": cfg.backbone.init_radius,
+        "stages": cfg.backbone.num_stages, "neighbor_limits": NEIGHBOR_LIMITS,
+        "sequences": [2, 5], "augmentation": False, "ground_segmentation": False}
+    print(json.dumps({"backbone_type": "pointcnnpp", "registration_epoch": state["epoch"]}), flush=True)
+
+
+def feature_dataset(cfg):
+    from experiments.lcrnet.datasets.loop_detection.kitti.dataset_overlap_online import OdometryKittiPairDataset
+    return OdometryKittiPairDataset(
+        str(cfg.data.dataset_root), "all", seq=[2, 5], point_limit=None,
+        use_augmentation=False, ground_segmentation=False, pre_load=False)
+
+
+def storage_report(cfg, checkpoint_hash, dtype, dataset=None):
+    dataset = feature_dataset(cfg) if dataset is None else dataset
+    root = feature_root(Path(cfg.data.dataset_root), checkpoint_hash, dtype, cfg.get("retrieval_descriptor"))
+    expected, samples = {}, {}
+    for record in dataset.metadata:
+        seq = str(int(record["seq_id"]))
+        expected[seq] = expected.get(seq, 0) + 1
+    for seq in expected:
+        samples[seq] = [p.stat().st_size for p in (root / seq).glob("*.npz")
+                        if not p.name.endswith(".tmp.npz")]
+    existing = root
+    while not existing.exists():
+        existing = existing.parent
+    report = capacity(expected, samples, shutil.disk_usage(existing).free)
+    report.update({"feature_root": str(root), "expected_frames": expected,
+                   "cached_frames": {k: len(v) for k, v in samples.items()}})
+    print(json.dumps(report, indent=2), flush=True)
+    return report
 
 
 def load_registration_encoder(model, checkpoint):
@@ -94,9 +151,8 @@ def prepare_annotations(data_root):
     print(json.dumps({"annotation_dir": str(target), "records": counts}, indent=2))
 
 
-def feature_root(data_root, checkpoint_hash, feature_dtype):
-    suffix = "fp16" if feature_dtype == "float16" else "fp32"
-    return data_root / "feature(kpconv4)" / (checkpoint_hash[:12] + "-" + suffix)
+def feature_root(data_root, checkpoint_hash, feature_dtype, descriptor=None):
+    return cache_root(data_root, checkpoint_hash, feature_dtype, descriptor)
 
 
 def make_loader(dataset, collate, cfg, batch_size, workers, shuffle):
@@ -114,18 +170,33 @@ def preextract(cfg, checkpoint, checkpoint_hash, workers, limit, feature_dtype):
     )
 
     data_root = Path(cfg.data.dataset_root)
-    out_root = feature_root(data_root, checkpoint_hash, feature_dtype)
+    out_root = feature_root(data_root, checkpoint_hash, feature_dtype, cfg.get("retrieval_descriptor"))
     manifest = out_root / "manifest.json"
     if manifest.exists():
         old = json.loads(manifest.read_text())
-        if old.get("registration_sha256") != checkpoint_hash:
-            raise RuntimeError(f"Feature manifest belongs to another checkpoint: {manifest}")
+        check_manifest(old, checkpoint_hash, feature_dtype, cfg.get("retrieval_descriptor"))
+        if old.get("complete") and limit:
+            print(json.dumps(old, indent=2), flush=True)
+            storage_report(cfg, checkpoint_hash, feature_dtype)
+            return
 
     dataset = OdometryKittiPairDataset(
         str(data_root), "all", seq=[2, 5], point_limit=None,
         use_augmentation=False, ground_segmentation=False, pre_load=False,
     )
-    loader = make_loader(dataset, all_collate_fn_stack_mode, cfg, 1, workers, False)
+    if cfg.get("retrieval_descriptor") is not None and not limit:
+        report = storage_report(cfg, checkpoint_hash, feature_dtype, dataset)
+        if not report["estimated_fits"]:
+            raise RuntimeError("Run --limit 20 pilot across both sequences and review disk space before full extraction")
+    extraction_dataset = dataset
+    if cfg.get("retrieval_descriptor") is not None and limit:
+        # Spread pilot frames across sequences and time instead of the first contiguous frames.
+        selected = np.unique(np.linspace(0, len(dataset) - 1, min(limit, len(dataset)), dtype=np.int64))
+        extraction_dataset = torch.utils.data.Subset(dataset, selected.tolist())
+    loader = make_loader(extraction_dataset, all_collate_fn_stack_mode, cfg, 1, workers, False)
+    torch.cuda.synchronize()
+    extraction_started = time.perf_counter()
+    torch.cuda.reset_peak_memory_stats()
     model = create_backbone(cfg).cuda()
     epoch = load_registration_encoder(model, checkpoint)
     model.eval()
@@ -137,7 +208,7 @@ def preextract(cfg, checkpoint, checkpoint_hash, workers, limit, feature_dtype):
             idx = int(batch["idx"])
             output = out_root / str(seq) / f"{seq}_{idx}.npz"
             if not output.exists():
-                if shutil.disk_usage(data_root).free < 4 * 1024 ** 3:
+                if shutil.disk_usage(out_root if out_root.exists() else data_root).free < 4 * 1024 ** 3:
                     raise RuntimeError("Less than 4 GiB free; stop feature extraction and add storage")
                 output.parent.mkdir(parents=True, exist_ok=True)
                 result = model(to_cuda(batch))
@@ -157,6 +228,8 @@ def preextract(cfg, checkpoint, checkpoint_hash, workers, limit, feature_dtype):
             if limit and processed >= limit:
                 break
     complete = processed == len(dataset)
+    torch.cuda.synchronize()
+    elapsed = time.perf_counter() - extraction_started
     details = {
         "registration_checkpoint": str(checkpoint),
         "registration_sha256": checkpoint_hash,
@@ -168,9 +241,16 @@ def preextract(cfg, checkpoint, checkpoint_hash, workers, limit, feature_dtype):
         "complete": complete,
         "feature_root": str(out_root),
     }
+    if cfg.get("retrieval_descriptor") is not None:
+        details.update({"encoder_descriptor": cfg.retrieval_descriptor,
+                        "elapsed_seconds": elapsed,
+                        "rough_full_extraction_hours": elapsed / max(processed, 1) * len(dataset) / 3600,
+                        "peak_allocated_gib": torch.cuda.max_memory_allocated() / 2**30})
     manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest.write_text(json.dumps(details, indent=2) + "\n")
     print(json.dumps(details, indent=2))
+    if cfg.get("retrieval_descriptor") is not None:
+        storage_report(cfg, checkpoint_hash, feature_dtype, dataset)
 
 
 class MiniOverlapDataset(Dataset):
@@ -273,11 +353,12 @@ def train(cfg, checkpoint, checkpoint_hash, args):
     if args.epochs < 1 or args.max_epochs_this_run < 0:
         raise ValueError("--epochs must be positive and --max-epochs-this-run cannot be negative")
     data_root = Path(cfg.data.dataset_root)
-    features = feature_root(data_root, checkpoint_hash, args.feature_dtype)
+    features = feature_root(data_root, checkpoint_hash, args.feature_dtype, cfg.get("retrieval_descriptor"))
     manifest = features / "manifest.json"
     if not manifest.is_file():
         raise RuntimeError(f"Complete feature extraction is required: {manifest}")
     feature_info = json.loads(manifest.read_text())
+    check_manifest(feature_info, checkpoint_hash, args.feature_dtype, cfg.get("retrieval_descriptor"))
     if not feature_info.get("complete"):
         raise RuntimeError(f"Feature extraction is incomplete: {manifest}")
     stored_dtype = feature_info["feature_dtype"]
@@ -336,6 +417,11 @@ def train(cfg, checkpoint, checkpoint_hash, args):
         "neighbor_limits": NEIGHBOR_LIMITS,
     }
 
+    if cfg.get("retrieval_descriptor") is not None:
+        config["encoder_descriptor"] = cfg.retrieval_descriptor
+        config["target_epochs"] = args.epochs
+        if len(train_set) != 2700 or len(val_set) != 4450:
+            raise RuntimeError("P1 retrieval records must match B0: 2700 train / 4450 validation")
     history = []
     best_score = (-1.0, float("-inf"))
     start_epoch = 0
@@ -369,6 +455,8 @@ def train(cfg, checkpoint, checkpoint_hash, args):
                       "train_records": len(train_set), "val_records": len(val_set)}), flush=True)
     for current_epoch in range(start_epoch + 1, stop_epoch + 1):
         epoch_start = time.perf_counter()
+        if cfg.get("retrieval_descriptor") is not None:
+            torch.cuda.reset_peak_memory_stats()
         model.train()
         model.encoder.eval()
         train_losses = []
@@ -418,6 +506,10 @@ def train(cfg, checkpoint, checkpoint_hash, args):
             "val_records": len(val_set),
             "epoch_seconds": round(time.perf_counter() - epoch_start, 2),
         }
+        if cfg.get("retrieval_descriptor") is not None:
+            torch.cuda.synchronize()
+            row["peak_allocated_gib"] = torch.cuda.max_memory_allocated() / 2**30
+            row["peak_reserved_gib"] = torch.cuda.max_memory_reserved() / 2**30
         mean_epoch_seconds = (sum(item["epoch_seconds"] for item in history)
                               + row["epoch_seconds"]) / (len(history) + 1)
         row["estimated_remaining_hours"] = round(
@@ -428,7 +520,7 @@ def train(cfg, checkpoint, checkpoint_hash, args):
             best_score = score
             atomic_torch_save(
                 {"epoch": current_epoch, "model": model.state_dict(),
-                 "registration_sha256": checkpoint_hash, "metrics": row},
+                 "registration_sha256": checkpoint_hash, "metrics": row, "config": config},
                 best_path,
             )
         # Save model, optimizer, scheduler, history and RNG states at every
@@ -496,7 +588,12 @@ def main():
     fitting.add_argument("--resume", action="store_true")
     fitting.add_argument("--max-epochs-this-run", type=int, default=0,
                          help="Stop after this many complete epochs; 0 means run to target")
+    space = subparsers.add_parser("space")
+    space.add_argument("--checkpoint", type=Path, required=True)
+    space.add_argument("--feature-dtype", choices=("float16", "float32"), default="float16")
     args = parser.parse_args()
+    if getattr(args, "limit", 0) < 0 or getattr(args, "workers", 0) < 0:
+        parser.error("limit and workers cannot be negative")
     cfg = make_cfg()
     cfg.data.dataset_root = str(args.data_root.resolve())
     if args.output_root is not None:
@@ -505,7 +602,17 @@ def main():
         prepare_annotations(args.data_root.resolve())
     else:
         checkpoint, digest = selected_checkpoint(args.checkpoint)
-        if args.command == "preextract":
+        configure_encoder(cfg, checkpoint)
+        if cfg.get("retrieval_descriptor") is not None:
+            if args.output_root is None:
+                cfg.output_root = "/workspace/lcrnet-output/stage2-pointcnnpp"
+            destination = Path(cfg.output_root).resolve()
+            baseline = Path("/workspace/lcrnet-output/stage1-baseline").resolve()
+            if destination == baseline or baseline in destination.parents or destination in baseline.parents:
+                raise ValueError("P1 output overlaps baseline")
+        if args.command == "space":
+            storage_report(cfg, digest, args.feature_dtype)
+        elif args.command == "preextract":
             preextract(cfg, checkpoint, digest, args.workers, args.limit, args.feature_dtype)
         else:
             train(cfg, checkpoint, digest, args)
