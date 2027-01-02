@@ -43,6 +43,23 @@ def metrics_summary(rows, prefix):
     return result
 
 
+def prepare_output(output, diagnostic=False):
+    """Allow a completed smoke child, but never overwrite a full-run artifact."""
+    if diagnostic:
+        output.mkdir(parents=True, exist_ok=False)
+        return
+    if output.exists():
+        if not output.is_dir() or any(
+                child.name != "smoke" or not child.is_dir() or child.is_symlink()
+                for child in output.iterdir()):
+            raise FileExistsError(f"Full recheck output already contains artifacts: {output}")
+    else:
+        output.mkdir(parents=True, exist_ok=False)
+    # Exclusive reservation also prevents two full runs starting in the same parent.
+    with (output / ".full-run-started").open("x") as stream:
+        stream.write("Full recheck reserved; use a fresh --output path to repeat.\\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, default=Path("/workspace/mini_dataset"))
@@ -57,7 +74,7 @@ def main():
     if args.limit:
         output = output / "smoke"
     # Never overwrite a previous recheck or training files.
-    output.mkdir(parents=True, exist_ok=False)
+    prepare_output(output, diagnostic=bool(args.limit))
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
