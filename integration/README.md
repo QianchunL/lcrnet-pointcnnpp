@@ -123,3 +123,41 @@ Artifacts:
 Recheck is inference only and does not modify weights. No per-model speedup is inferred; both models stay on the GPU and this tool is not a fair efficiency benchmark. Empty-match PIR/IR means count as zero and are flagged per pair; non-finite pose errors fail explicitly. Final report complete=true requires 478 pairs. Hash manifests support transfer verification; they are not an external checkpoint backup. Copy selected weights and report artifacts to external storage separately.
 
 CPU tests verify all-pair versus success-only denominators and zero-success handling. GPU loading, plotting and common-input inference still require the server diagnostic. Retrieval integration and disk-space estimation for new all-sequence features remain subsequent work.
+
+## P1 retrieval: align B0 protocol and measure cost before full extraction
+
+The retrieval entry scripts/lcrnet_retrieval_mini.py now selects KPConv or PointCNN++ from the registration checkpoint. P1 uses the selected epoch-5 registration checkpoint; strictly loads encoder.* including its structural extra state, freezes it, keeps it in eval mode and trains only NetVLAD. Training/validation continue using the existing B0 half-online triplet and sampled-rank1 implementations.
+
+Alignment with B0: 05 train (2700 usable overlap records), 02 validation (4450), seed 7351, batch 1, 3 positives/3 negatives, FP16 disk features converted to FP32 for training, Adan and existing scheduler/loss settings, target 10 epochs, highest sampled rank-1 with lower val loss as tie-break. Retrieval preprocessing keeps B0 limits [64,65,74,80]; these are intentionally distinct from the registration caps. Anchor augmentation, candidate sampling and nearest-positive-vs-nearest-negative rank-1 definition remain as in B0. Reference B0 rank-1 is 0.995955, not a guaranteed P1 target and not full-sequence Recall@1 or AUC.
+
+P1 cache is under /workspace/mini_dataset/feature(pointcnnpp4)/<descriptor hash>/<checkpoint hash prefix>-fp16/. Descriptor includes encoder spec/source hashes, preprocessing source/settings and torch version. P1 training output defaults to /workspace/lcrnet-output/stage2-pointcnnpp/loop_detection/. B0 cache layout and baseline resume config stay compatible. Re-run the adapter installer after pulling.
+
+### Gate 1: pilot extraction and space/time report
+
+```bash
+cd /workspace/lcrnet-pointcnnpp
+git pull --ff-only
+python scripts/install_pointcnnpp_adapter.py
+python scripts/lcrnet_retrieval_mini.py prepare
+python scripts/lcrnet_retrieval_mini.py preextract --checkpoint /workspace/lcrnet-output/stage2-pointcnnpp/registration/best-val-RR.pth.tar --limit 20 --workers 2
+```
+
+P1 pilot selects frames spread through the full 02/05 dataset instead of a contiguous prefix. It leaves complete=false, reports elapsed time and rough_full_extraction_hours, then prints per-sequence compression-based storage estimates, free capacity and estimated_fits. Pilot files are reused in full extraction. Estimates include 30% remaining-cache margin and 4 GiB reserve but are empirical, not a bound; full extraction also checks free space before each new file. Repeat the report without GPU extraction:
+```bash
+python scripts/lcrnet_retrieval_mini.py space --checkpoint /workspace/lcrnet-output/stage2-pointcnnpp/registration/best-val-RR.pth.tar
+```
+Do not start full extraction if missing_sequences is nonempty or estimated_fits=false. Review capacity on the checkpoint/output filesystem too. The historical remaining 17 GB is not current evidence.
+
+### Gate 2: full features, retrieval train/val smoke, then 10 epochs
+
+After storage review:
+```bash
+python scripts/lcrnet_retrieval_mini.py preextract --checkpoint /workspace/lcrnet-output/stage2-pointcnnpp/registration/best-val-RR.pth.tar --workers 2
+python scripts/lcrnet_retrieval_mini.py train --checkpoint /workspace/lcrnet-output/stage2-pointcnnpp/registration/best-val-RR.pth.tar --epochs 1 --smoke-batches 2 --run-name loop_detection_check
+python scripts/lcrnet_retrieval_mini.py train --checkpoint /workspace/lcrnet-output/stage2-pointcnnpp/registration/best-val-RR.pth.tar --epochs 10 --run-name loop_detection
+```
+Resume the formal run with the same command plus --resume (and optionally --max-epochs-this-run 1 to stop at a complete epoch boundary). Selected registration checkpoint and cache descriptor are checked when resuming. P1 metrics include allocated/reserved memory per epoch. As with existing B0 retrieval, an interrupted epoch repeats.
+
+Time budget: B0 10-epoch retrieval training/validation was 4.291 hours on the user's server. P1 initially budget roughly 4-6 hours for training, plus separately measured extraction time; this is a planning allowance, not a speed claim. Pilot extraction estimates are noisy because of compilation, small samples and existing cache hits. After the first complete P1 epoch, its estimated_remaining_hours is more useful than transferring B0 timing. Retrieval storage can be large; do not delete B0 features to make room without a separate retention/backup decision.
+
+CPU tests validate cache separation/manifest mismatch handling and storage gates. P1 feature extraction and retrieval GPU train/validation smoke remain to be run on the server. Accuracy is measured after training; matching B0 protocol does not promise equal or better rank-1.
